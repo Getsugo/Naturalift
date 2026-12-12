@@ -388,6 +388,10 @@
           </div>
           <p id="shopNote" class="shop-note"></p>
           <div id="shopLists"></div>
+          <details id="swappedWrap" class="fold" hidden>
+            <summary id="swappedTitle"></summary>
+            <ul id="swappedList" class="shop-list"></ul>
+          </details>
           <form id="shopAddForm" class="shop-add">
             <input type="text" id="shopAddInput" placeholder="Ajouter un article (ex : liquide vaisselle)" maxlength="80" autocomplete="off">
             <button type="submit" class="chip-btn">+ Ajouter</button>
@@ -813,6 +817,21 @@
         <!-- injecté par app.js -->
       </ul>
     </div>
+  </div>
+</div>
+
+<!-- ===================== REMPLACER UN ALIMENT (courses) ===================== -->
+<div id="swapSheet" class="settings-overlay" hidden>
+  <div class="settings-box" role="dialog" aria-modal="true" aria-labelledby="swapTitle">
+    <div class="settings-header">
+      <span id="swapTitle"></span>
+      <button type="button" id="swapClose" class="scanner-close" aria-label="Fermer">×</button>
+    </div>
+    <button type="button" id="swapRemove" class="btn-secondary">Je n'aime pas : ne plus le proposer</button>
+    <p class="add-meal-total">Ou choisis ce que tu préfères, la quantité s'adapte :</p>
+    <input type="search" id="swapSearch" class="swap-search" placeholder="Chercher un aliment…" aria-label="Chercher un aliment" autocomplete="off">
+    <ul id="swapList" class="swap-list"></ul>
+    <p id="swapEmpty" class="note" hidden>Aucun aliment trouvé.</p>
   </div>
 </div>
 

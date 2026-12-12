@@ -1931,6 +1931,7 @@
       measurements: readJSON(STORAGE_MEASUREMENTS),
       favorites: readJSON(STORAGE_FAVORITES),
       usage: readJSON(STORAGE_USAGE),
+      shopSwaps: readJSON(STORAGE_SHOP_SWAPS),
       bodyfat: readJSON(STORAGE_BODYFAT),
       bodyPhotos: photos
     };
@@ -2178,6 +2179,14 @@
       });
     }
 
+    if (data.shopSwaps && typeof data.shopSwaps === "object") {
+      out.shopSwaps = {};
+      Object.keys(data.shopSwaps).slice(0, 500).forEach(function (k) {
+        var v = data.shopSwaps[k], name = v && cleanStr(v.name, 120);
+        if (name && k.length <= 140 && k !== "__proto__") out.shopSwaps[k] = { name: name, to: v.to ? cleanFood(v.to) : null };
+      });
+    }
+
     if (data.usage && typeof data.usage === "object") {
       var usage = {};
       for (var u in data.usage) {
@@ -2233,6 +2242,7 @@
     if (data.measurements) writeJSON(STORAGE_MEASUREMENTS, data.measurements);
     if (data.favorites) writeJSON(STORAGE_FAVORITES, data.favorites);
     if (data.usage) writeJSON(STORAGE_USAGE, data.usage);
+    if (data.shopSwaps) writeJSON(STORAGE_SHOP_SWAPS, data.shopSwaps);
     if (data.bodyfat) writeJSON(STORAGE_BODYFAT, data.bodyfat);
     try { localStorage.removeItem(STORAGE_FOODS_FIXED); } catch (e) { /* noop */ } // une vieille sauvegarde est remise à jour aussi
 
@@ -4015,7 +4025,8 @@
     var usage = loadUsage();
     var recent = {};
     averageDailyFoods().items.forEach(function (it) { recent[it.id] = true; });
-    foods = foods.filter(function (f) { return !isSupplement(f.name) || usage[f.id] || recent[f.id]; });
+    var swaps = loadSwaps();
+    foods = foods.filter(function (f) { return !swaps.hasOwnProperty(f.id) && (!isSupplement(f.name) || usage[f.id] || recent[f.id]); });
     var out = [];
 
     function rank(list, scoreFn) {
@@ -4631,6 +4642,80 @@
     return { items: items, days: nDays };
   }
 
+  /* ----- Aliments remplacés -----
+     { id: { name, to: aliment choisi | null } }. Un aliment remplacé ou
+     enlevé n'est plus proposé (courses et idées du jour), jusqu'à ce
+     qu'on le remette. Le journal n'est pas touché. */
+  var STORAGE_SHOP_SWAPS = "nl_shop_swaps_v1";
+  function loadSwaps() { return readJSON(STORAGE_SHOP_SWAPS) || {}; }
+
+  // Remplaçants possibles : [id, nom affiché]. Valeurs : base de départ ou Ciqual.
+  var SWAP_CATALOG = {
+    "Protéines": [["d-poulet"], ["ciq-36304", "Escalope de dinde (crue)"], ["d-boeufhache"], ["ciq-6206", "Rumsteck (cru)"], ["ciq-28204", "Filet mignon de porc (cru)"], ["ciq-28900", "Jambon blanc"],
+      ["d-thon"], ["d-saumon"], ["ciq-26043", "Cabillaud (cru)"], ["ciq-10007", "Crevettes cuites"], ["ciq-26040", "Sardines à l'huile d'olive (boîte)"],
+      ["d-oeuf"], ["d-fromageblanc"], ["ciq-u0", "Skyr nature"], ["d-yaourtgrec"], ["ciq-20904", "Tofu nature"], ["ciq-25598", "Seitan"], ["ciq-20585", "Lentilles vertes (sèches)"]],
+    "Féculents & céréales": [["d-pates"], ["d-riz"], ["d-avoine"], ["ciq-9340", "Quinoa (cru)"], ["ciq-9610", "Semoule (crue)"], ["ciq-9690", "Boulgour (cru)"], ["ciq-4008", "Pommes de terre (crues)"],
+      ["d-patatedouce"], ["d-paincomplet"], ["ciq-20585", "Lentilles vertes (sèches)"], ["ciq-20516", "Pois chiches (secs)"], ["ciq-32004", "Muesli"], ["ciq-7813", "Tortillas de maïs"]],
+    "Légumes": [["ciq-20061", "Haricots verts (crus)"], ["d-brocoli"], ["ciq-20020", "Courgettes (crues)"], ["ciq-20009", "Carottes (crues)"], ["ciq-20041", "Poivrons (crus)"], ["ciq-20059", "Épinards (crus)"],
+      ["ciq-20016", "Chou-fleur (cru)"], ["ciq-20056", "Champignons (crus)"], ["ciq-20019", "Concombre"], ["ciq-25604", "Salade verte"], ["ciq-20084", "Petits pois (surgelés)"]],
+    "Fruits": [["d-banane"], ["ciq-13039", "Pommes"], ["ciq-13034", "Oranges"], ["ciq-13024", "Clémentines"], ["ciq-13021", "Kiwis"], ["ciq-13037", "Poires"], ["ciq-13014", "Fraises"], ["ciq-13045", "Raisin noir"]],
+    "Matières grasses": [["d-huileolive"], ["ciq-17130", "Huile de colza"], ["d-amandes"], ["ciq-15005", "Noix"], ["ciq-15004", "Noisettes"], ["d-beurrecacahuete"], ["ciq-13004", "Avocat"]]
+  };
+
+  function catalogFood(entry) {
+    var id = entry[0];
+    var own = findFoodById(loadFoods(), id);
+    if (own) return own;
+    var i;
+    if (id.indexOf("ciq-") === 0) {
+      var code = id.slice(4), db = getCiqual() || [];
+      for (i = 0; i < db.length; i++) {
+        if (db[i].code === code) return { id: id, name: entry[1] || db[i].name, kcal: round(db[i].kcal), protein: round1(db[i].protein), fat: round1(db[i].fat), carbs: round1(db[i].carbs), portion: db[i].portion || null };
+      }
+      return null;
+    }
+    for (i = 0; i < DEFAULT_FOODS.length; i++) if (DEFAULT_FOODS[i].id === id) return DEFAULT_FOODS[i];
+    return null;
+  }
+
+  function catalogFoods(list) {
+    return SWAP_CATALOG[list].map(catalogFood).filter(function (x) { return x; });
+  }
+
+  // Suit les remplacements jusqu'à l'aliment final, ou null s'il est enlevé.
+  function resolveSwap(food, swaps) {
+    for (var n = 0; n < 20 && food && swaps.hasOwnProperty(food.id); n++) food = swaps[food.id].to;
+    return food || null;
+  }
+
+  function per100Macros(x) { return { kcal: x.kcal, protein: x.protein, fat: x.fat, carbs: x.carbs }; }
+
+  // Quantité équivalente : mêmes protéines pour un aliment protéiné, même
+  // poids pour un légume ou un fruit, mêmes calories pour le reste.
+  function swapGrams(from, to, grams) {
+    var g = grams;
+    if (isProteinFood(from) && to.protein > 0) g = grams * from.protein / to.protein;
+    else if (from.kcal >= 100 && to.kcal > 0) g = grams * from.kcal / to.kcal;
+    return Math.min(g, dailyCap(to, to.name));
+  }
+
+  function applySwaps(items, swaps) {
+    var out = [], byId = {};
+    items.forEach(function (it) {
+      var to = resolveSwap(it, swaps);
+      if (!to) return;
+      var row = it;
+      if (to !== it) {
+        var per = per100Macros(to);
+        row = { id: to.id, name: to.name, per100: per, daily: swapGrams(it.per100, { name: to.name, kcal: per.kcal, protein: per.protein, fat: per.fat, carbs: per.carbs }, it.daily), portion: to.portion || null };
+      }
+      if (byId[row.id]) { byId[row.id].daily += row.daily; return; }
+      byId[row.id] = row;
+      out.push(row);
+    });
+    return out;
+  }
+
   function starterItems() {
     var foods = loadFoods();
     var out = [];
@@ -4656,7 +4741,8 @@
     if (!profile) return null;
     var avg = averageDailyFoods();
     var fromJournal = avg.days >= SHOP_MIN_DAYS && avg.items.length > 0;
-    var items = fromJournal ? avg.items : starterItems();
+    var swaps = loadSwaps();
+    var items = applySwaps(fromJournal ? avg.items : starterItems(), swaps);
     var target = plannedTargets(profile, days);
 
     function sumOf(list, key, scale) {
@@ -4689,8 +4775,10 @@
       var have = {};
       items.forEach(function (it) { have[it.id] = true; });
       var usage = loadUsage();
-      var lean = loadFoods().filter(function (f) {
-        return !have[f.id] && isProteinFood(f) && (!isSupplement(f.name) || usage[f.id]);
+      // Ta base d'abord, puis le catalogue ; ni les aliments enlevés, ni les doublons.
+      var lean = loadFoods().concat(catalogFoods("Protéines")).map(function (f) { return resolveSwap(f, swaps); }).filter(function (f) {
+        if (!f || have[f.id] || !isProteinFood(f) || (isSupplement(f.name) && !usage[f.id])) return false;
+        return (have[f.id] = true);
       });
       lean.sort(function (a, b) { return ((usage[b.id] || 0) * 3 + b.protein / 10) - ((usage[a.id] || 0) * 3 + a.protein / 10); });
       for (var x = 0; x < lean.length && protGap > 15 && extras.length < 3; x++) {
@@ -4724,10 +4812,10 @@
     // qu'une quantité énorme d'un seul.
     var kcalGap = target.kcal;
     all.forEach(function (row) { kcalGap -= row.it.per100.kcal * row.daily / 100; });
-    var starches = [["d-pates", 150], ["d-avoine", 100], ["d-patatedouce", 300], ["d-riz", 150]], addedStarch = 0;
-    for (var q = 0; q < starches.length && kcalGap > 150 && addedStarch < 2; q++) {
-      var sid = starches[q][0], st = findFoodById(loadFoods(), sid);
-      if (!st || !(st.kcal > 0) || items.some(function (it) { return it.id === sid; })) continue;
+    var starches = [["d-pates", 150], ["d-avoine", 100], ["d-patatedouce", 300], ["d-riz", 150], ["ciq-9340", 120, "Quinoa (cru)"], ["ciq-9690", 120, "Boulgour (cru)"], ["ciq-9610", 120, "Semoule (crue)"]], addedStarch = 0;
+    for (var q = 0; q < starches.length && kcalGap > 150 && addedStarch < 4; q++) {
+      var st = resolveSwap(catalogFood([starches[q][0], starches[q][2]]), swaps);
+      if (!st || !(st.kcal > 0) || all.some(function (r) { return r.it.id === st.id; })) continue;
       var sg = Math.min(starches[q][1], kcalGap / st.kcal * 100);
       all.push({ it: { id: st.id, name: st.name, per100: { kcal: st.kcal, protein: st.protein, fat: st.fat, carbs: st.carbs }, portion: st.portion || null, added: true }, daily: sg });
       kcalGap -= st.kcal * sg / 100;
@@ -4756,9 +4844,10 @@
     });
 
     var hasVeg = all.some(function (row) { return row.it.per100.kcal < 60 && !isProteinFood(row.it.per100); });
-    if (!hasVeg) {
+    var veg = resolveSwap({ id: "veg", name: "Légumes au choix (frais ou surgelés)" }, swaps);
+    if (!hasVeg && veg) {
       if (!groups["Fruits & légumes"]) groups["Fruits & légumes"] = [];
-      groups["Fruits & légumes"].push({ key: "veg", name: "Légumes au choix (frais ou surgelés)", qty: "≈ " + fmtNum(Math.round(0.3 * days * 10) / 10) + " kg", perDay: 300, added: true, fresh: days > 7 ? "Frais : 2,1 kg par semaine, ou surgelé" : "" });
+      groups["Fruits & légumes"].push({ key: veg.id, name: veg.name, qty: "≈ " + fmtNum(Math.round(0.3 * days * 10) / 10) + " kg", perDay: 300, added: true, fresh: days > 7 ? "Frais : 2,1 kg par semaine, ou surgelé" : "" });
     }
     for (var c in groups) {
       if (groups.hasOwnProperty(c)) groups[c].sort(function (a, b) { return a.name.localeCompare(b.name, "fr"); });
@@ -4809,7 +4898,9 @@
       ? "D'après tes " + list.journalDays + " derniers jours de journal, "
       : "Ton journal est encore trop court (moins de " + SHOP_MIN_DAYS + " jours) : liste de départ, ") +
       "ajustée à ton objectif (" + OBJECTIVE_CONFIG[profile.objective].label.toLowerCase() + ") : " + list.target.kcal.toLocaleString("fr-FR") + " kcal et " + list.target.protein + " g de protéines par jour. " +
-      "Cette liste couvre environ " + list.planned.kcal.toLocaleString("fr-FR") + " kcal et " + list.planned.protein + " g de protéines par jour.";
+      "Cette liste couvre environ " + list.planned.kcal.toLocaleString("fr-FR") + " kcal et " + list.planned.protein + " g de protéines par jour." +
+      (Object.keys(loadSwaps()).length && (list.planned.kcal < list.target.kcal * 0.85 || list.planned.protein < list.target.protein * 0.85) ?
+        " C'est trop peu : remplace ou remets un des aliments que tu as enlevés." : "");
 
     var html = "";
     SHOP_ORDER.forEach(function (cat) {
@@ -4830,6 +4921,7 @@
               '</span>' +
               '<span class="shop-qty">' + escapeHtml(row.qty) + '</span>' +
             '</label>' +
+            (on ? '' : '<button type="button" class="shop-swap" data-swap="' + escapeHtml(row.key) + '" data-cat="' + escapeHtml(cat) + '" aria-label="Changer ' + escapeHtml(row.name) + '">Changer</button>') +
           '</li>';
       });
       html += '</ul>';
@@ -4860,9 +4952,15 @@
         var key = ev.currentTarget.getAttribute("data-shop");
         if (ev.currentTarget.checked) map[key] = true; else delete map[key];
         saveShopChecked(map);
-        ev.currentTarget.closest(".shop-item").classList.toggle("shop-done", ev.currentTarget.checked);
+        refreshShopping();
       });
     }
+    var chg = $("shopLists").querySelectorAll("[data-swap]");
+    for (var c = 0; c < chg.length; c++) {
+      chg[c].addEventListener("click", function (ev) { openSwap(ev.currentTarget.getAttribute("data-swap"), ev.currentTarget.getAttribute("data-cat")); });
+    }
+    renderSwapped();
+
     var dels = $("shopLists").querySelectorAll("[data-shop-del]");
     for (var d = 0; d < dels.length; d++) {
       dels[d].addEventListener("click", function (ev) {
@@ -4872,6 +4970,99 @@
         }, refreshShopping);
       });
     }
+  }
+
+  var swapState = { key: null, name: "", choices: [] };
+  var swapSheet = null;
+
+  function openSwap(key, cat) {
+    var row = null;
+    (shopState.list.groups[cat] || []).forEach(function (r) { if (r.key === key) row = r; });
+    if (!row) return;
+    swapState.key = key;
+    swapState.name = row.name;
+    swapState.cat = cat;
+    $("swapTitle").textContent = "Remplacer : " + row.name;
+    $("swapSearch").value = "";
+    renderSwapChoices();
+    swapSheet.open();
+  }
+
+  function renderSwapChoices() {
+    var swaps = loadSwaps(), inList = {}, seen = {}, list = [];
+    var groups = shopState.list.groups;
+    for (var g in groups) if (groups.hasOwnProperty(g)) groups[g].forEach(function (r) { inList[r.key] = true; });
+    var query = $("swapSearch").value.trim();
+    if (query) {
+      list = searchFoods(query, 6).concat(searchCiqual(query, 12));
+    } else {
+      var cat = swapState.cat, names = [cat];
+      if (cat === "Fruits & légumes") names = isFruit(swapState.name) ? ["Fruits", "Légumes"] : ["Légumes", "Fruits"];
+      else if (!SWAP_CATALOG[cat]) names = ["Féculents & céréales", "Matières grasses", "Fruits"];
+      // Tes aliments les plus utilisés du même rayon, puis le catalogue.
+      var usage = loadUsage();
+      list = loadFoods().filter(function (f) { return usage[f.id] && shopCategory(per100Macros(f), f.name) === cat; })
+        .sort(function (a, b) { return usage[b.id] - usage[a.id]; }).slice(0, 5);
+      names.forEach(function (n) { list = list.concat(catalogFoods(n)); });
+      list = list.filter(function (f) { return !swaps.hasOwnProperty(f.id) && !inList[f.id]; });
+    }
+    list = list.filter(function (f) {
+      var n = normalizeText(f.name);
+      if (f.id === swapState.key || seen[f.id] || seen[n]) return false;
+      return (seen[f.id] = seen[n] = true);
+    });
+    swapState.choices = list;
+    $("swapEmpty").hidden = list.length > 0;
+    $("swapList").innerHTML = list.map(function (f, i) {
+      return '<li><button type="button" class="swap-choice" data-i="' + i + '"><span>' + escapeHtml(f.name) + '</span><small>' + round(f.protein) + ' g prot. · ' + round(f.kcal) + ' kcal /100 g</small></button></li>';
+    }).join("");
+  }
+
+  function isFruit(name) {
+    return /banane|pomme(?!s? de terre)|orange|clementine|mandarine|kiwi|poire(?!au)|fraise|raisin|fruit|peche|abricot|ananas|mangue|melon|cerise|framboise|myrtille|prune|compote/.test(normalizeText(name));
+  }
+
+  function saveSwap(to) {
+    var key = swapState.key, name = swapState.name;
+    swapSheet.close();
+    withUndo([STORAGE_SHOP_SWAPS], to ? name + " → " + to.name : name + " : plus proposé", function () {
+      var swaps = loadSwaps();
+      if (to) delete swaps[to.id]; // il est de nouveau voulu (évite aussi de tourner en rond)
+      swaps[key] = { name: name, to: to ? { id: to.id, name: to.name, kcal: to.kcal, protein: to.protein, fat: to.fat, carbs: to.carbs, portion: to.portion || null } : null };
+      writeJSON(STORAGE_SHOP_SWAPS, swaps);
+    }, refreshShopping);
+  }
+
+  function renderSwapped() {
+    var swaps = loadSwaps(), keys = Object.keys(swaps);
+    $("swappedWrap").hidden = !keys.length;
+    $("swappedTitle").textContent = "Aliments que tu as changés (" + keys.length + ")";
+    $("swappedList").innerHTML = keys.map(function (k) {
+      return '<li class="shop-item"><span class="shop-label"><span class="shop-name">' + escapeHtml(swaps[k].name) +
+        '<span class="shop-perday">' + (swaps[k].to ? "Remplacé par " + escapeHtml(swaps[k].to.name) : "Plus proposé") + '</span></span></span>' +
+        '<button type="button" class="shop-swap" data-back="' + escapeHtml(k) + '" aria-label="Remettre ' + escapeHtml(swaps[k].name) + '">Remettre</button></li>';
+    }).join("");
+  }
+
+  function setupSwap() {
+    swapSheet = makeSheet("swapSheet");
+    $("swapClose").addEventListener("click", swapSheet.close);
+    $("swapSearch").addEventListener("input", renderSwapChoices);
+    $("swapRemove").addEventListener("click", function () { saveSwap(null); });
+    $("swapList").addEventListener("click", function (ev) {
+      var b = ev.target.closest("[data-i]");
+      if (b) saveSwap(swapState.choices[parseInt(b.getAttribute("data-i"), 10)]);
+    });
+    $("swappedList").addEventListener("click", function (ev) {
+      var b = ev.target.closest("[data-back]");
+      if (!b) return;
+      var k = b.getAttribute("data-back");
+      withUndo([STORAGE_SHOP_SWAPS], "Aliment remis dans les propositions", function () {
+        var swaps = loadSwaps();
+        delete swaps[k];
+        writeJSON(STORAGE_SHOP_SWAPS, swaps);
+      }, refreshShopping);
+    });
   }
 
   function shoppingText() {
@@ -4908,6 +5099,7 @@
   }
 
   function setupShopping() {
+    setupSwap();
     var days = readJSON(STORAGE_SHOP_DAYS);
     if (SHOP_PERIODS.hasOwnProperty(days)) shopState.days = days;
     $("shopDays").addEventListener("change", function () {

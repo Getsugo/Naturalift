@@ -2493,3 +2493,12 @@ input[type="time"]{ color-scheme: dark; color: var(--text); }
 .entry-text, .frequent-chips .chip{ min-height: 44px; }
 .body-card .kcal-source, .plan-card .kcal-source{ margin-top: 12px; }
 .shop-name .shop-badge{ width: fit-content; margin: 3px 0 0; }
+
+/* Remplacer un aliment de la liste de courses */
+.shop-swap{ flex: none; min-height: 44px; padding: 0 2px 0 8px; background: none; border: 0; color: var(--cyan); font-size: 13px; font-weight: 700; cursor: pointer; }
+.shop-item .shop-label{ gap: 10px; }
+.swap-search{ width: 100%; min-height: 46px; padding: 0 14px; margin-bottom: 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 16px; }
+.swap-list{ list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.swap-choice{ width: 100%; min-height: 52px; padding: 8px 14px; text-align: left; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 15px; font-weight: 700; cursor: pointer; }
+.swap-choice small{ display: block; margin-top: 2px; font-size: 12.5px; font-weight: 500; color: var(--text-muted); }
+.shop-qty{ max-width: 104px; white-space: normal; text-align: right; }
