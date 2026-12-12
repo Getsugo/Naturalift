@@ -4526,7 +4526,7 @@
   }
 
   /* ---------------------------------------------------------
-     Liste de courses de la semaine
+     Liste de courses (3 jours, 1 semaine, 2 semaines ou 1 mois)
      Partie de ce que tu manges vraiment (journal des 14 derniers
      jours) : quantité moyenne par jour de chaque aliment, puis mise
      à l'échelle de tes cibles des prochains jours (montée progressive
@@ -4539,7 +4539,22 @@
   var STORAGE_SHOP_CUSTOM = "nl_shop_custom_v1";
   var SHOP_WINDOW_DAYS = 14;
   var SHOP_MIN_DAYS = 3;
+  var STORAGE_SHOP_DAYS = "nl_shop_days_v1"; // durée choisie
+  var SHOP_PERIODS = { 3: "3 jours", 7: "1 semaine", 14: "2 semaines", 30: "1 mois" };
   var shopState = { days: 7, list: null };
+
+  // Produits frais : sur plus d'une semaine, on ne les achète pas d'un coup.
+  function freshHint(it, cat, daily, days) {
+    var n = normalizeText(it.name);
+    if (days <= 7 || /surgele|appertis|boite|conserve|\bsec(he)?s?\b|poudre|lyophilis|compote|jus/.test(n)) return "";
+    var perWeek = daily * 7;
+    var week = perWeek >= 1000 ? fmtNum(Math.round(perWeek / 100) / 10) + " kg" : Math.max(50, Math.round(perWeek / 50) * 50) + " g";
+    if (/poulet|dinde|volaille|canard|boeuf|steak|veau|porc|agneau|saumon|cabillaud|colin|merlu|truite|poisson|viande/.test(n)) return "Frais : à congeler, ou " + week + " par semaine";
+    if (cat === "Fruits & légumes") return "Frais : " + week + " par semaine, ou surgelé";
+    if (/\bpain\b/.test(n)) return "À congeler, ou " + week + " par semaine";
+    if (/fromage blanc|yaourt|skyr|petit suisse|faisselle/.test(n)) return "Regarde la date : environ " + week + " par semaine";
+    return "";
+  }
 
   // Liste de départ quand le journal est encore trop court (grammes par jour).
   var SHOP_STARTER = [
@@ -4558,6 +4573,7 @@
     if (isSupplement(name)) return 60;
     if (p.fat >= 50) return 40;
     if (isProteinFood(p)) return p.kcal < 80 ? 500 : 300;
+    if (p.kcal >= 300 && p.carbs >= 50) return 250; // riz, pâtes, avoine pesés crus
     return 450;
   }
 
@@ -4588,7 +4604,8 @@
     var today = todayKey();
     var agg = {};
     var nDays = 0;
-    for (var i = 0; i < SHOP_WINDOW_DAYS; i++) {
+    // Aujourd'hui n'est pas fini : on part d'hier.
+    for (var i = 1; i <= SHOP_WINDOW_DAYS; i++) {
       var key = dateKeyFromDate(addDays(parseDateKey(today), -i));
       var r = history[key];
       if (!r || !r.entries.length) continue;
@@ -4703,6 +4720,20 @@
     });
     extras.forEach(function (it) { all.push({ it: it, daily: it.daily }); });
 
+    // Il manque encore des calories : d'autres féculents de ta base, plutôt
+    // qu'une quantité énorme d'un seul.
+    var kcalGap = target.kcal;
+    all.forEach(function (row) { kcalGap -= row.it.per100.kcal * row.daily / 100; });
+    var starches = [["d-pates", 150], ["d-avoine", 100], ["d-patatedouce", 300], ["d-riz", 150]], addedStarch = 0;
+    for (var q = 0; q < starches.length && kcalGap > 150 && addedStarch < 2; q++) {
+      var sid = starches[q][0], st = findFoodById(loadFoods(), sid);
+      if (!st || !(st.kcal > 0) || items.some(function (it) { return it.id === sid; })) continue;
+      var sg = Math.min(starches[q][1], kcalGap / st.kcal * 100);
+      all.push({ it: { id: st.id, name: st.name, per100: { kcal: st.kcal, protein: st.protein, fat: st.fat, carbs: st.carbs }, portion: st.portion || null, added: true }, daily: sg });
+      kcalGap -= st.kcal * sg / 100;
+      addedStarch++;
+    }
+
     var planned = { kcal: 0, protein: 0 };
     var groups = {};
     all.forEach(function (row) {
@@ -4712,7 +4743,7 @@
       var total = row.daily * days;
       var qty;
       var nPortions = it.portion && it.portion.grams > 0 ? Math.max(1, Math.ceil(total / it.portion.grams)) : 0;
-      if (nPortions && nPortions <= 24) {
+      if (nPortions && nPortions <= 24 * Math.max(1, days / 7)) {
         qty = nPortions + " × " + it.portion.label;
       } else if (total >= 1000) {
         qty = fmtNum(Math.round(total / 100) / 10) + " kg";
@@ -4721,13 +4752,13 @@
       }
       var cat = shopCategory(it.per100, it.name);
       if (!groups[cat]) groups[cat] = [];
-      groups[cat].push({ key: it.id, name: it.name, qty: qty, perDay: round(row.daily), added: !!it.added });
+      groups[cat].push({ key: it.id, name: it.name, qty: qty, perDay: round(row.daily), added: !!it.added, fresh: freshHint(it, cat, row.daily, days) });
     });
 
     var hasVeg = all.some(function (row) { return row.it.per100.kcal < 60 && !isProteinFood(row.it.per100); });
     if (!hasVeg) {
       if (!groups["Fruits & légumes"]) groups["Fruits & légumes"] = [];
-      groups["Fruits & légumes"].push({ key: "veg", name: "Légumes au choix (frais ou surgelés)", qty: "≈ " + fmtNum(Math.round(0.3 * days * 10) / 10) + " kg", perDay: 300, added: true });
+      groups["Fruits & légumes"].push({ key: "veg", name: "Légumes au choix (frais ou surgelés)", qty: "≈ " + fmtNum(Math.round(0.3 * days * 10) / 10) + " kg", perDay: 300, added: true, fresh: days > 7 ? "Frais : 2,1 kg par semaine, ou surgelé" : "" });
     }
     for (var c in groups) {
       if (groups.hasOwnProperty(c)) groups[c].sort(function (a, b) { return a.name.localeCompare(b.name, "fr"); });
@@ -4742,15 +4773,25 @@
     };
   }
 
+  // Les cases restent cochées toute la durée de la liste (avant, elles
+  // repartaient à zéro chaque lundi, même à mi-parcours).
+  function shopPeriod() {
+    var p = readJSON(STORAGE_SHOP_CHECKED) || {};
+    if (!p.map) p = p[weekStartKey()] ? { start: weekStartKey(), map: p[weekStartKey()] } : null; // ancien format
+    if (!p || !DATE_RE.test(p.start)) return null;
+    var age = daysBetween(p.start, todayKey());
+    return age >= 0 && age < shopState.days ? p : null;
+  }
+
   function loadShopChecked() {
-    var all = readJSON(STORAGE_SHOP_CHECKED) || {};
-    return all[weekStartKey()] || {};
+    var p = shopPeriod();
+    return p ? p.map : {};
   }
 
   function saveShopChecked(map) {
-    var all = {};
-    all[weekStartKey()] = map; // seule la semaine en cours est gardée
-    writeJSON(STORAGE_SHOP_CHECKED, all);
+    var p = shopPeriod();
+    var any = Object.keys(map).some(function (k) { return map[k]; });
+    writeJSON(STORAGE_SHOP_CHECKED, { start: p && any ? p.start : todayKey(), map: map });
   }
 
   function refreshShopping() {
@@ -4767,7 +4808,7 @@
     $("shopNote").textContent = (list.fromJournal
       ? "D'après tes " + list.journalDays + " derniers jours de journal, "
       : "Ton journal est encore trop court (moins de " + SHOP_MIN_DAYS + " jours) : liste de départ, ") +
-      "ajustée à " + list.target.kcal.toLocaleString("fr-FR") + " kcal et " + list.target.protein + " g de protéines par jour. " +
+      "ajustée à ton objectif (" + OBJECTIVE_CONFIG[profile.objective].label.toLowerCase() + ") : " + list.target.kcal.toLocaleString("fr-FR") + " kcal et " + list.target.protein + " g de protéines par jour. " +
       "Cette liste couvre environ " + list.planned.kcal.toLocaleString("fr-FR") + " kcal et " + list.planned.protein + " g de protéines par jour.";
 
     var html = "";
@@ -4785,6 +4826,7 @@
               '<span class="shop-name">' + escapeHtml(row.name) +
                 (row.added ? ' <span class="shop-badge">pour tes cibles</span>' : '') +
                 '<span class="shop-perday">≈ ' + row.perDay + ' g par jour</span>' +
+                (row.fresh ? '<span class="shop-perday">' + escapeHtml(row.fresh) + '</span>' : '') +
               '</span>' +
               '<span class="shop-qty">' + escapeHtml(row.qty) + '</span>' +
             '</label>' +
@@ -4835,7 +4877,7 @@
   function shoppingText() {
     var list = shopState.list;
     if (!list) return "";
-    var lines = ["Courses NaturaLift — " + shopState.days + " jours", ""];
+    var lines = ["Courses NaturaLift — " + SHOP_PERIODS[shopState.days], ""];
     SHOP_ORDER.forEach(function (cat) {
       var rows = list.groups[cat];
       if (!rows || !rows.length) return;
@@ -4866,8 +4908,11 @@
   }
 
   function setupShopping() {
+    var days = readJSON(STORAGE_SHOP_DAYS);
+    if (SHOP_PERIODS.hasOwnProperty(days)) shopState.days = days;
     $("shopDays").addEventListener("change", function () {
       shopState.days = parseInt($("shopDays").value, 10) || 7;
+      writeJSON(STORAGE_SHOP_DAYS, shopState.days);
       refreshShopping();
     });
     $("shopShare").addEventListener("click", shareShopping);

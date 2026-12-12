@@ -2492,3 +2492,4 @@ input[type="time"]{ color-scheme: dark; color: var(--text); }
 .scanner-close{ width: 44px; height: 44px; margin: -6px -6px -6px 0; }
 .entry-text, .frequent-chips .chip{ min-height: 44px; }
 .body-card .kcal-source, .plan-card .kcal-source{ margin-top: 12px; }
+.shop-name .shop-badge{ width: fit-content; margin: 3px 0 0; }
