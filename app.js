@@ -4628,15 +4628,21 @@
         var id = e.foodId || ("n:" + normalizeText(e.name));
         if (!agg[id]) {
           var food = e.foodId ? findFoodById(foods, e.foodId) : null;
-          agg[id] = { id: id, name: food ? food.name : e.name, per100: per100, grams: 0, portion: food && food.portion ? food.portion : null };
+          agg[id] = { id: id, name: food ? food.name : e.name, per100: per100, grams: 0, count: 0, meals: {}, portion: food && food.portion ? food.portion : null };
+          if (food && typeof food.fiber === "number") agg[id].per100 = { kcal: per100.kcal, protein: per100.protein, fat: per100.fat, carbs: per100.carbs, fiber: food.fiber };
         }
         agg[id].grams += e.grams;
+        agg[id].count++;
+        if (e.meal) agg[id].meals[e.meal] = (agg[id].meals[e.meal] || 0) + 1;
       }
     }
     var items = [];
     for (var k in agg) {
       if (!agg.hasOwnProperty(k)) continue;
       agg[k].daily = agg[k].grams / Math.max(1, nDays);
+      agg[k].typical = agg[k].grams / agg[k].count;
+      var meals = agg[k].meals, usual = Object.keys(meals).sort(function (a, b) { return meals[b] - meals[a]; })[0];
+      if (usual && meals[usual] >= 2 && mealById(usual)) agg[k].meal = usual;
       if (agg[k].daily >= 5) items.push(agg[k]);
     }
     return { items: items, days: nDays };
@@ -4670,11 +4676,16 @@
     if (id.indexOf("ciq-") === 0) {
       var code = id.slice(4), db = getCiqual() || [];
       for (i = 0; i < db.length; i++) {
-        if (db[i].code === code) return { id: id, name: entry[1] || db[i].name, kcal: round(db[i].kcal), protein: round1(db[i].protein), fat: round1(db[i].fat), carbs: round1(db[i].carbs), portion: db[i].portion || null };
+        if (db[i].code === code) return { id: id, name: entry[1] || db[i].name, kcal: round(db[i].kcal), protein: round1(db[i].protein), fat: round1(db[i].fat), carbs: round1(db[i].carbs), fiber: db[i].fiber === null ? undefined : round1(db[i].fiber), portion: db[i].portion || null };
       }
       return null;
     }
-    for (i = 0; i < DEFAULT_FOODS.length; i++) if (DEFAULT_FOODS[i].id === id) return DEFAULT_FOODS[i];
+    for (i = 0; i < DEFAULT_FOODS.length; i++) if (DEFAULT_FOODS[i].id === id) {
+      var def = JSON.parse(JSON.stringify(DEFAULT_FOODS[i]));
+      if (DEFAULT_PORTIONS[id]) def.portion = DEFAULT_PORTIONS[id];
+      if (DEFAULT_FIBER[id] !== undefined) def.fiber = DEFAULT_FIBER[id];
+      return def;
+    }
     return null;
   }
 
@@ -4736,7 +4747,8 @@
     return { kcal: kcal / days, protein: prot / days };
   }
 
-  function buildShoppingList(days) {
+  // Aliments et quantités par jour qui servent à composer les repas.
+  function planRows(days) {
     var profile = readJSON(STORAGE_PROFILE);
     if (!profile) return null;
     var avg = averageDailyFoods();
@@ -4822,44 +4834,486 @@
       addedStarch++;
     }
 
-    var planned = { kcal: 0, protein: 0 };
-    var groups = {};
-    all.forEach(function (row) {
-      var it = row.it;
-      planned.kcal += it.per100.kcal * row.daily / 100;
-      planned.protein += it.per100.protein * row.daily / 100;
-      var total = row.daily * days;
-      var qty;
-      var nPortions = it.portion && it.portion.grams > 0 ? Math.max(1, Math.ceil(total / it.portion.grams)) : 0;
-      if (nPortions && nPortions <= 24 * Math.max(1, days / 7)) {
-        qty = nPortions + " × " + it.portion.label;
-      } else if (total >= 1000) {
-        qty = fmtNum(Math.round(total / 100) / 10) + " kg";
-      } else {
-        qty = Math.max(50, Math.round(total / 50) * 50) + " g";
-      }
-      var cat = shopCategory(it.per100, it.name);
-      if (!groups[cat]) groups[cat] = [];
-      groups[cat].push({ key: it.id, name: it.name, qty: qty, perDay: round(row.daily), added: !!it.added, fresh: freshHint(it, cat, row.daily, days) });
-    });
-
-    var hasVeg = all.some(function (row) { return row.it.per100.kcal < 60 && !isProteinFood(row.it.per100); });
-    var veg = resolveSwap({ id: "veg", name: "Légumes au choix (frais ou surgelés)" }, swaps);
-    if (!hasVeg && veg) {
-      if (!groups["Fruits & légumes"]) groups["Fruits & légumes"] = [];
-      groups["Fruits & légumes"].push({ key: veg.id, name: veg.name, qty: "≈ " + fmtNum(Math.round(0.3 * days * 10) / 10) + " kg", perDay: 300, added: true, fresh: days > 7 ? "Frais : 2,1 kg par semaine, ou surgelé" : "" });
-    }
-    for (var c in groups) {
-      if (groups.hasOwnProperty(c)) groups[c].sort(function (a, b) { return a.name.localeCompare(b.name, "fr"); });
-    }
-
     return {
+      rows: all,
       fromJournal: fromJournal,
       journalDays: avg.days,
-      target: { kcal: round(target.kcal), protein: round(target.protein) },
-      planned: { kcal: round(planned.kcal), protein: round(planned.protein) },
-      groups: groups
+      target: { kcal: round(target.kcal), protein: round(target.protein) }
     };
+  }
+
+  /* ---------------------------------------------------------
+     Repas proposés
+     Les repas sont construits à partir des aliments de la liste, puis la
+     liste de courses est la somme des repas : on achète exactement ce
+     qu'on mange. Le plan est gardé toute sa durée (il ne change pas
+     pendant qu'on fait les courses).
+     --------------------------------------------------------- */
+
+  var STORAGE_SHOP_PLAN = "nl_shop_plan_v1"; // { start, days, vary, seed, target, foods: {id: aliment}, list: [ { b: [[id, g]], l, s, d } ], done }
+  var STORAGE_SHOP_VARY = "nl_shop_vary_v1"; // false = seulement les aliments du journal
+  var PLAN_VARIETY = { 3: 2, 7: 3, 14: 4, 30: 5 };
+
+  // Aliments ajoutés pour varier, dans l'ordre.
+  var PLAN_ALTS = {
+    main: [["d-poulet"], ["ciq-36304", "Escalope de dinde (crue)"], ["d-boeufhache"], ["ciq-26043", "Cabillaud (cru)"], ["d-saumon"], ["d-thon"], ["ciq-10007", "Crevettes cuites"], ["ciq-20904", "Tofu nature"]],
+    starch: [["d-pates"], ["d-riz"], ["ciq-4008", "Pommes de terre (crues)"], ["ciq-9610", "Semoule (crue)"], ["ciq-9340", "Quinoa (cru)"], ["ciq-9690", "Boulgour (cru)"], ["d-patatedouce"]],
+    veg: [["ciq-20061", "Haricots verts (crus)"], ["d-brocoli"], ["ciq-20020", "Courgettes (crues)"], ["ciq-20009", "Carottes (crues)"], ["ciq-20041", "Poivrons (crus)"], ["ciq-20059", "Épinards (crus)"], ["ciq-20016", "Chou-fleur (cru)"], ["ciq-20084", "Petits pois (surgelés)"]],
+    fruit: [["d-banane"], ["ciq-13039", "Pommes"], ["ciq-13024", "Clémentines"], ["ciq-13021", "Kiwis"], ["ciq-13034", "Oranges"], ["ciq-13037", "Poires"]],
+    breakfast: [["d-avoine"], ["d-paincomplet"], ["ciq-32004", "Muesli"]],
+    dairy: [["d-fromageblanc"], ["ciq-u0", "Skyr nature"], ["d-yaourtgrec"]],
+    egg: [["d-fromageblanc"], ["ciq-u0", "Skyr nature"], ["d-yaourtgrec"]],
+    oil: [["d-huileolive"], ["ciq-17130", "Huile de colza"]],
+    nuts: [["d-amandes"], ["ciq-15005", "Noix"], ["ciq-15004", "Noisettes"]]
+  };
+
+  var PLAN_MEATLESS = [["ciq-20904", "Tofu nature"], ["ciq-25598", "Seitan"], ["ciq-20912", "Tofu fumé"]];
+
+  // Rôle d'un aliment dans la journée.
+  function foodRole(name, p) {
+    var n = normalizeText(name);
+    if (/chocolat|confiture|\bmiel\b|nutella|tartiner|\bsucre\b|sirop|sauce|ketchup|mayonnaise|moutarde|soda|cola|\bcafe\b|\bthe\b|\bjus\b|biere|\bvin\b|barre|gateau|biscuit|glace|bonbon|chips|pizza|burger|lasagne|sandwich|quiche|kebab|tacos|soupe/.test(n)) return "other";
+    if (/cacahuete|arachide/.test(n) && /beurre|puree|pate/.test(n)) return "nuts";
+    if (isSupplement(name)) return "powder";
+    if (/\bhuile\b/.test(n) && p.fat >= 80) return "oil";
+    if (/\boeufs?\b/.test(n)) return "egg";
+    if (/fromage blanc|skyr|yaourt|petit suisse|faisselle|cottage/.test(n)) return "dairy";
+    if (/fromage|emmental|comte|camembert|mozzarella|gruyere|parmesan|chevre|feta|raclette/.test(n)) return "other";
+    if (/amande|\bnoix\b|noisette|cacahuete|pistache|cajou|\bgraines?\b/.test(n)) return "nuts";
+    if (/avoine|muesli|granola|cereales|\bpain\b|biscotte|brioche|creme de riz|porridge/.test(n)) return "breakfast";
+    if (/lentille|pois chiche|haricots? (rouge|blanc|noir)|\briz\b|\bpates\b|spaghetti|macaroni|semoule|couscous|quinoa|boulgour|pommes? de terre|patates? douces?|\bble\b|tortilla|gnocchi/.test(n)) return "starch";
+    if (isProteinFood(p) && p.protein >= 11) return "main";
+    if (isFruit(name)) return "fruit";
+    if (p.kcal < 90 && p.protein < 8 && !/lait|boisson/.test(n)) return "veg";
+    return "other";
+  }
+
+  function planKcal(foods, meal) {
+    var t = { kcal: 0, protein: 0 };
+    meal.forEach(function (x) { t.kcal += foods[x[0]].kcal * x[1] / 100; t.protein += foods[x[0]].protein * x[1] / 100; });
+    return t;
+  }
+
+  function dayTotals(plan, day) {
+    var t = { kcal: 0, protein: 0 };
+    MEALS.forEach(function (m) { var x = planKcal(plan.foods, day[m.id]); t.kcal += x.kcal; t.protein += x.protein; });
+    return t;
+  }
+
+  // Quantité facile à servir : unités entières (œuf, pot, boîte), sinon 5 ou 10 g.
+  function roundServing(food, g) {
+    var u = food.portion && food.portion.grams;
+    if (u >= 35 && g / u >= 0.6) return Math.round(g / u) * u;
+    var step = food.role === "oil" || food.role === "nuts" || food.role === "powder" ? 5 : 10;
+    return Math.max(step, Math.round(g / step) * step);
+  }
+
+  function servingMax(food) {
+    if (food.role === "main") return 260;
+    if (food.role === "starch") return food.kcal >= 250 ? 200 : 500;
+    if (food.role === "breakfast") return 130;
+    return 500;
+  }
+
+  // Ajuste une journée à ses cibles : la viande ou le poisson pour les
+  // protéines, puis les féculents et le petit-déjeuner pour les calories.
+  function balanceDay(plan, day) {
+    function scale(roles, factor) {
+      MEALS.forEach(function (m) {
+        day[m.id].forEach(function (x) {
+          var f = plan.foods[x[0]];
+          if (roles.indexOf(f.role) >= 0) x[1] = roundServing(f, Math.min(servingMax(f), x[1] * factor));
+        });
+      });
+    }
+    function sumRole(roles, key) {
+      var s = 0;
+      MEALS.forEach(function (m) { day[m.id].forEach(function (x) { if (roles.indexOf(plan.foods[x[0]].role) >= 0) s += plan.foods[x[0]][key] * x[1] / 100; }); });
+      return s;
+    }
+    for (var i = 0; i < 3; i++) {
+      var t = dayTotals(plan, day), mp = sumRole(["main"], "protein");
+      var want = t.protein > plan.target.protein * 1.1 ? plan.target.protein * 1.1 : Math.max(t.protein, plan.target.protein);
+      if (mp > 0 && Math.abs(want - t.protein) > 3) scale(["main"], Math.max(0.65, Math.min(1.4, (mp + want - t.protein) / mp)));
+      var gap = plan.target.kcal - dayTotals(plan, day).kcal, flex = sumRole(["starch", "breakfast"], "kcal");
+      if (flex > 0 && Math.abs(gap) > 40) scale(["starch", "breakfast"], Math.max(0.4, Math.min(1.6, (flex + gap) / flex)));
+    }
+  }
+
+  // Répartit `slots` places entre les aliments d'un même rôle, selon leur
+  // poids dans la liste, en alternant au maximum.
+  function rotateFoods(rows, slots, weightOf, offset) {
+    var total = 0, counts, used = 0, seq = [], cur;
+    rows.forEach(function (r) { total += weightOf(r); });
+    if (!rows.length || !(total > 0)) return seq;
+    counts = rows.map(function (r, i) { var x = weightOf(r) / total * slots, n = Math.floor(x); used += n; return { i: i, n: n, rest: x - n }; });
+    counts.slice().sort(function (a, b) { return b.rest - a.rest; }).slice(0, slots - used).forEach(function (c) { c.n++; });
+    cur = counts.map(function () { return 0; });
+    for (var s = 0; s < slots; s++) {
+      var best = 0;
+      for (var j = 0; j < counts.length; j++) { cur[j] += counts[j].n; if (cur[j] > cur[best]) best = j; }
+      cur[best] -= slots;
+      seq.push(rows[best]);
+    }
+    return offset ? seq.slice(offset % slots).concat(seq.slice(0, offset % slots)) : seq;
+  }
+
+  function buildPlan(days, vary, seed) {
+    var base = planRows(days, vary);
+    if (!base) return null;
+    var swaps = loadSwaps(), foods = {}, byRole = {}, list = [], d;
+    for (d = 0; d < days; d++) list.push({ b: [], l: [], s: [], d: [] });
+
+    function addRow(food, daily, added, extra) {
+      var role = foodRole(food.name, food);
+      if (foods[food.id]) { byRole[foods[food.id].role].forEach(function (r) { if (r.id === food.id) r.daily += daily; }); return; }
+      foods[food.id] = { name: food.name, kcal: food.kcal, protein: food.protein, fat: food.fat, carbs: food.carbs, role: role };
+      if (typeof food.fiber === "number") foods[food.id].fiber = food.fiber;
+      if (food.portion) foods[food.id].portion = food.portion;
+      if (added) foods[food.id].added = true;
+      (byRole[role] = byRole[role] || []).push({ id: food.id, daily: daily, typical: extra && extra.typical, meal: extra && extra.meal });
+    }
+    base.rows.forEach(function (r) {
+      var p = r.it.per100;
+      addRow({ id: r.it.id, name: r.it.name, kcal: p.kcal, protein: p.protein, fat: p.fat, carbs: p.carbs, fiber: p.fiber, portion: r.it.portion },
+        // Pizza, chocolat, sauces… : jamais augmentés pour faire monter les calories.
+        foodRole(r.it.name, p) === "other" ? Math.min(r.daily, r.it.daily) : r.daily, r.it.added, r.it);
+    });
+    // Jamais de viande ni de poisson dans le journal : on n'en propose pas.
+    var meatless = base.fromJournal && !Object.keys(foods).some(function (id) { return /poulet|dinde|volaille|canard|boeuf|steak|veau|porc|agneau|jambon|viande|saumon|thon|cabillaud|colin|merlu|truite|poisson|sardine|maquereau|crevette/.test(normalizeText(foods[id].name)); });
+    function rowsOf(role) { return byRole[role] || []; }
+    function val(key) { return function (r) { return foods[r.id][key] * r.daily / 100; }; }
+    function grams(r) { return r.daily; }
+    function sum(rows, fn) { return rows.reduce(function (s, r) { return s + fn(r); }, 0); }
+    function alternatives(role) {
+      var a = role === "main" && meatless ? PLAN_MEATLESS : PLAN_ALTS[role], k = seed % a.length, out = [];
+      a.slice(k).concat(a.slice(0, k)).forEach(function (e) {
+        var f = resolveSwap(catalogFood(e), swaps);
+        if (f && !foods[f.id] && foodRole(f.name, f) === role && !out.some(function (o) { return o.id === f.id; })) out.push(f);
+      });
+      return out;
+    }
+
+    // Sans viande ni poisson, les œufs deviennent le plat principal.
+    if (!rowsOf("main").length && rowsOf("egg").length) {
+      byRole.main = byRole.egg;
+      byRole.egg = [];
+      byRole.main.forEach(function (r) { foods[r.id].role = "main"; });
+    }
+    if (!rowsOf("veg").length) { var v0 = alternatives("veg")[0]; if (v0) addRow(v0, 300, true); }
+    if (vary) {
+      var vg = sum(rowsOf("veg"), grams);
+      if (vg > 0 && vg < 300) rowsOf("veg").forEach(function (r) { r.daily *= 300 / vg; });
+      if (!rowsOf("fruit").length) { var f0 = alternatives("fruit")[0]; if (f0) addRow(f0, 150, true); }
+      if (!rowsOf("breakfast").length) {
+        var b0 = alternatives("breakfast")[0], sk = sum(rowsOf("starch"), val("kcal"));
+        if (b0 && sk > 0) {
+          var bk = Math.min(230, sk * 0.25);
+          addRow(b0, bk / b0.kcal * 100, true);
+          rowsOf("starch").forEach(function (r) { r.daily *= 1 - bk / sk; });
+        }
+      }
+      // Plusieurs viandes, féculents, légumes et fruits, à protéines ou calories égales.
+      [["main", "protein"], ["starch", "kcal"], ["veg", null], ["fruit", null]].forEach(function (x) {
+        var rows = rowsOf(x[0]), want = PLAN_VARIETY[days] + (x[0] === "veg" ? 1 : 0), have = rows.length;
+        if (!have || have >= want) return;
+        var total = sum(rows, x[1] ? val(x[1]) : grams), alts = alternatives(x[0]).slice(0, want - have);
+        var n = have + alts.length;
+        rows.forEach(function (r) { r.daily *= have / n; });
+        alts.forEach(function (f) { addRow(f, x[1] ? total / n / f[x[1]] * 100 : total / n, true); });
+      });
+    }
+
+    function put(day, meal, r, g) { if (g > 0) day[meal].push([r.id, roundServing(foods[r.id], Math.min(g, servingMax(foods[r.id])))]); }
+    function habit(r, def) { return r.meal || def; }
+
+    // Repas principaux : même dose de protéines, de féculents et de légumes
+    // à chaque fois ; les associations changent d'un jour à l'autre.
+    function mains(role, key, crossed) {
+      var rows = rowsOf(role), fn = key ? val(key) : grams;
+      var per = sum(rows, fn) / 2;
+      rotateFoods(rows, days * 2, fn, seed).forEach(function (r, i) {
+        var lunch = crossed ? i % 2 === 1 : i % 2 === 0;
+        put(list[Math.floor(i / 2)], lunch ? "l" : "d", r, key ? per / foods[r.id][key] * 100 : per);
+      });
+    }
+    mains("main", "protein", false);
+    mains("starch", "kcal", true);
+    mains("veg", null, false);
+    var oils = rowsOf("oil"), oil = sum(oils, grams);
+    rotateFoods(oils, days, grams, 0).forEach(function (r, i) {
+      put(list[i], "l", r, oil < 8 ? oil : oil / 2);
+      if (oil >= 8) put(list[i], "d", r, oil / 2);
+    });
+
+    // Petit-déjeuner et collation.
+    var bf = rowsOf("breakfast"), bk2 = sum(bf, val("kcal"));
+    rotateFoods(bf, days, val("kcal"), seed).forEach(function (r, i) {
+      var g = bk2 / foods[r.id].kcal * 100;
+      put(list[i], "b", r, bk2 > 550 ? g / 2 : g);
+      if (bk2 > 550) put(list[i], "s", r, g / 2);
+    });
+    var da = rowsOf("dairy"), dg = sum(da, grams), dp = sum(da, val("protein")), twice = dg >= 350;
+    rotateFoods(da, days * (twice ? 2 : 1), val("protein"), seed).forEach(function (r, i) {
+      var day = list[twice ? Math.floor(i / 2) : i];
+      put(day, twice ? (i % 2 ? "s" : "b") : habit(r, bf.length ? "s" : "b"), r, (twice ? dp / 2 : dp) / foods[r.id].protein * 100);
+    });
+    function spread(rows, typical, def, i0) {
+      rows.forEach(function (r, k) {
+        var total = r.daily * days, one = typical || r.typical || 100;
+        var n = Math.max(1, Math.min(days, Math.round(total / one)));
+        if (total < one * 0.4) return; // trop peu pour faire une portion
+        for (var i = 0; i < n; i++) put(list[(Math.floor(i * days / n) + k + i0) % days], habit(r, typeof def === "function" ? def(r) : def), r, total / n);
+      });
+    }
+    spread(rowsOf("egg"), sum(rowsOf("egg"), grams) >= 75 ? Math.min(100, sum(rowsOf("egg"), grams)) : 100, "b", 0);
+    var fr = rowsOf("fruit"), fg = sum(fr, grams), fTwice = fg >= 260;
+    rotateFoods(fr, days * (fTwice ? 2 : 1), grams, seed).forEach(function (r, i) {
+      put(list[fTwice ? Math.floor(i / 2) : i], fTwice ? (i % 2 ? "s" : "b") : "s", r, fTwice ? fg / 2 : fg);
+    });
+    spread(rowsOf("powder"), 30, "s", 0);
+    spread(rowsOf("nuts"), 20, function (r) { return /beurre|puree/.test(normalizeText(foods[r.id].name)) ? "b" : "s"; }, 0);
+    spread(rowsOf("other"), 0, function (r) {
+      var n = normalizeText(foods[r.id].name);
+      if (/confiture|miel|tartiner|cafe|\bthe\b|jus|brioche|lait/.test(n)) return "b";
+      return /sauce|ketchup|mayonnaise|moutarde|pizza|burger|lasagne|sandwich|quiche|kebab|tacos|fromage|soupe|emmental|comte/.test(n) ? "d" : "s";
+    }, 1);
+
+    var plan = { start: todayKey(), days: days, vary: vary, seed: seed, fromJournal: base.fromJournal, journalDays: base.journalDays, target: base.target, foods: foods, list: list, done: {} };
+    // Un plat complet (pizza, lasagnes…) remplace la viande et le féculent de ce repas.
+    list.forEach(function (day) {
+      ["l", "d"].forEach(function (m) {
+        var dish = day[m].some(function (x) { return /pizza|burger|lasagne|sandwich|quiche|kebab|tacos/.test(normalizeText(foods[x[0]].name)) && foods[x[0]].kcal * x[1] / 100 >= 300; });
+        if (dish) day[m] = day[m].filter(function (x) { return ["main", "starch", "oil"].indexOf(foods[x[0]].role) < 0; });
+      });
+      balanceDay(plan, day);
+    });
+    // Il manque encore des calories et il n'y a pas de céréales au petit-déjeuner : on en ajoute.
+    var lack = base.target.kcal - list.reduce(function (t, day) { return t + dayTotals(plan, day).kcal; }, 0) / days;
+    var top = lack > 100 && !rowsOf("breakfast").length ? alternatives("breakfast")[0] : null;
+    if (top) {
+      addRow(top, Math.min(110, lack / top.kcal * 100), true);
+      list.forEach(function (day) { put(day, "b", rowsOf("breakfast")[0], rowsOf("breakfast")[0].daily); balanceDay(plan, day); });
+    }
+    prunePlan(plan);
+    return plan;
+  }
+
+  // Retire du plan les aliments qui ne servent dans aucun repas.
+  function prunePlan(plan) {
+    var used = {};
+    plan.list.forEach(function (day) { MEALS.forEach(function (m) { day[m.id].forEach(function (x) { used[x[0]] = true; }); }); });
+    Object.keys(plan.foods).forEach(function (id) { if (!used[id]) delete plan.foods[id]; });
+  }
+
+  function shopStarted() {
+    var map = loadShopChecked(), plan = readJSON(STORAGE_SHOP_PLAN);
+    return Object.keys(map).some(function (k) { return map[k]; }) || !!(plan && plan.done && Object.keys(plan.done).length);
+  }
+
+  // Plan en cours, ou un nouveau s'il est fini, ou si les cibles ont
+  // changé alors que rien n'est encore acheté.
+  function currentPlan() {
+    var profile = readJSON(STORAGE_PROFILE);
+    if (!profile) return null;
+    var vary = readJSON(STORAGE_SHOP_VARY) !== false;
+    var p = readJSON(STORAGE_SHOP_PLAN);
+    var keep = p && p.list && p.days === shopState.days && p.vary === vary && DATE_RE.test(p.start);
+    if (keep) {
+      var age = daysBetween(p.start, todayKey());
+      keep = age >= 0 && age < p.days;
+    }
+    if (keep && !shopStarted()) {
+      var t = plannedTargets(profile, p.days);
+      if (Math.abs(t.kcal - p.target.kcal) >= 50 || Math.abs(t.protein - p.target.protein) >= 8) keep = false;
+      else if (!p.fromJournal && averageDailyFoods().days >= SHOP_MIN_DAYS) keep = false;
+    }
+    if (keep) return p;
+    return newPlan(p && p.seed || 0);
+  }
+
+  function newPlan(seed) {
+    var plan = buildPlan(shopState.days, readJSON(STORAGE_SHOP_VARY) !== false, seed);
+    if (plan) { writeJSON(STORAGE_SHOP_PLAN, plan); saveShopChecked({}); }
+    return plan;
+  }
+
+  // La liste de courses : la somme des repas.
+  function listFromPlan(plan) {
+    var grams = {}, tot = { kcal: 0, protein: 0 }, groups = {}, days = plan.days;
+    plan.list.forEach(function (day) {
+      MEALS.forEach(function (m) { day[m.id].forEach(function (x) { grams[x[0]] = (grams[x[0]] || 0) + x[1]; }); });
+      var t = dayTotals(plan, day);
+      tot.kcal += t.kcal; tot.protein += t.protein;
+    });
+    Object.keys(grams).forEach(function (id) {
+      var f = plan.foods[id], total = grams[id], qty;
+      var n = f.portion && f.portion.grams > 0 ? Math.max(1, Math.ceil(total / f.portion.grams - 0.05)) : 0;
+      if (n && n <= 24 * Math.max(1, days / 7)) qty = n + " × " + f.portion.label;
+      else if (total >= 1000) qty = fmtNum(Math.ceil(total / 100) / 10) + " kg";
+      else qty = Math.max(50, Math.ceil(total / 50) * 50) + " g";
+      var cat = f.role === "veg" || f.role === "fruit" ? "Fruits & légumes" : (f.role === "starch" || f.role === "breakfast" ? "Féculents & céréales" : shopCategory(f, f.name));
+      (groups[cat] = groups[cat] || []).push({ key: id, name: f.name, qty: qty, perDay: round(total / days), added: !!f.added, fresh: freshHint(f, cat, total / days, days) });
+    });
+    for (var c in groups) if (groups.hasOwnProperty(c)) groups[c].sort(function (a, b) { return a.name.localeCompare(b.name, "fr"); });
+    return { fromJournal: plan.fromJournal, journalDays: plan.journalDays, target: plan.target,
+      planned: { kcal: round(tot.kcal / days), protein: round(tot.protein / days) }, groups: groups };
+  }
+
+  // Remplace un aliment dans tout le plan en cours. Sans choix, on prend
+  // un aliment du même rôle que l'utilisateur n'a pas écarté.
+  function replaceInPlan(plan, key, to, swaps) {
+    var from = plan.foods[key];
+    if (!from) return null;
+    if (!to) {
+      var pool = (PLAN_ALTS[from.role] || []).map(catalogFood).filter(function (f) { return f && f.id !== key && !swaps.hasOwnProperty(f.id); });
+      to = pool.filter(function (f) { return !plan.foods[f.id]; })[0] || pool[0] || null;
+    }
+    if (to && !plan.foods[to.id]) {
+      plan.foods[to.id] = { name: to.name, kcal: to.kcal, protein: to.protein, fat: to.fat, carbs: to.carbs, role: foodRole(to.name, to), added: true };
+      if (typeof to.fiber === "number") plan.foods[to.id].fiber = to.fiber;
+      if (to.portion) plan.foods[to.id].portion = to.portion;
+    }
+    plan.list.forEach(function (day, i) {
+      if (daysBetween(plan.start, todayKey()) > i) return; // jours passés : on n'y touche pas
+      var hit = false;
+      MEALS.forEach(function (m) {
+        day[m.id] = day[m.id].filter(function (x) {
+          if (x[0] !== key) return true;
+          hit = true;
+          if (!to) return false;
+          var t = plan.foods[to.id];
+          x[0] = to.id;
+          x[1] = roundServing(t, Math.min(servingMax(t), swapGrams(from, t, x[1])));
+          return true;
+        });
+        // Même aliment deux fois dans un repas : on additionne.
+        var seen = {};
+        day[m.id] = day[m.id].filter(function (x) {
+          if (seen[x[0]]) { seen[x[0]][1] += x[1]; return false; }
+          seen[x[0]] = x;
+          return true;
+        });
+      });
+      if (hit) balanceDay(plan, day);
+    });
+    prunePlan(plan);
+    return to;
+  }
+
+  /* ----- Affichage des repas ----- */
+
+  function servingText(f, id, g) {
+    if (f.portion && f.portion.grams >= 5) {
+      var n = g / f.portion.grams;
+      if (Math.abs(n - Math.round(n)) < 0.02 && n >= 1) return fmtNum(Math.round(n)) + " × " + f.portion.label;
+    }
+    var y = cookYield({ id: id, name: f.name });
+    return g + " g" + (y ? " (≈ " + Math.round(g * y / 10) * 10 + " g cuit)" : "");
+  }
+
+  function shortFoodName(name) { return name.replace(/\s*\([^)]*\)/g, "").split(",")[0].trim(); }
+
+  function renderMealPlan(plan) {
+    var age = daysBetween(plan.start, todayKey());
+    var open = {}, was = $("planDays").querySelectorAll("details[open]");
+    for (var w = 0; w < was.length; w++) open[was[w].getAttribute("data-day")] = true;
+    var first = !$("planDays").children.length;
+    $("planDays").innerHTML = plan.list.map(function (day, i) {
+      var date = addDays(parseDateKey(plan.start), i), key = dateKeyFromDate(date), t = dayTotals(plan, day);
+      var label = i === age ? "Aujourd'hui" : (i === age + 1 ? "Demain" : date.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }));
+      return '<details class="plan-day' + (i < age ? ' plan-past' : '') + '" data-day="' + key + '"' + (open[key] || (first && i === age) ? ' open' : '') + '>' +
+        '<summary><span class="plan-day-name">' + label + '<small>' + round(t.kcal).toLocaleString("fr-FR") + ' kcal · ' + round(t.protein) + ' g de protéines</small></span></summary>' +
+        MEALS.map(function (m) {
+          var items = day[m.id];
+          if (!items.length) return "";
+          var mt = planKcal(plan.foods, items), doneKey = key + m.id;
+          return '<div class="plan-meal"><div class="plan-meal-head"><span class="meal-name">' + m.label + '<span class="meal-sub">' + round(mt.kcal) + ' kcal · ' + round(mt.protein) + ' g prot.</span></span>' +
+            (i === age ? '<button type="button" class="chip-btn" data-eat="' + m.id + '"' + (plan.done && plan.done[doneKey] ? ' disabled>Ajouté ✓' : '>Je l\'ai mangé') + '</button>' : '') + '</div>' +
+            '<ul>' + items.map(function (x) {
+              var f = plan.foods[x[0]];
+              return '<li><button type="button" class="plan-food" data-food="' + escapeHtml(x[0]) + '" aria-label="Changer ' + escapeHtml(f.name) + '"><span>' + escapeHtml(f.name) + '</span><b>' + escapeHtml(servingText(f, x[0], x[1])) + '</b></button></li>';
+            }).join("") + '</ul></div>';
+        }).join("") + '</details>';
+    }).join("");
+  }
+
+  // Ajoute un repas du plan au journal d'aujourd'hui.
+  function eatPlanMeal(mealId) {
+    var plan = currentPlan(), key = todayKey(), day = plan && plan.list[daysBetween(plan.start, key)];
+    if (!day || !day[mealId].length) return;
+    withUndo([STORAGE_HISTORY, STORAGE_FOODS, STORAGE_SHOP_PLAN], mealById(mealId).label + " ajouté au journal", function () {
+      if (!ensureDayRecord(key)) return;
+      day[mealId].forEach(function (x) {
+        var f = plan.foods[x[0]], own = findFoodById(loadFoods(), x[0]);
+        if (!own && x[0].indexOf("n:") !== 0) own = adoptFood({ name: f.name, kcal: f.kcal, protein: f.protein, fat: f.fat, carbs: f.carbs, fiber: f.fiber, portion: f.portion, source: "ciqual" });
+        var m = macrosFor(f, x[1]);
+        var e = { name: f.name, kcal: m.kcal, protein: m.protein, fat: m.fat, carbs: m.carbs, grams: x[1], per100: per100Of(f), meal: mealId };
+        if (own) e.foodId = own.id;
+        if (m.fiber !== undefined) e.fiber = m.fiber;
+        var n = f.portion ? x[1] / f.portion.grams : 0;
+        if (n >= 1 && Math.abs(n - Math.round(n)) < 0.02) { e.portionLabel = f.portion.label; e.portionQty = Math.round(n); e.portionGrams = f.portion.grams; }
+        addFoodToDay(key, e);
+      });
+      plan.done = plan.done || {};
+      plan.done[key + mealId] = true;
+      writeJSON(STORAGE_SHOP_PLAN, plan);
+    }, refreshShopping);
+  }
+
+  function planText() {
+    var plan = currentPlan();
+    return ["Repas NaturaLift — " + SHOP_PERIODS[plan.days]].concat(plan.list.map(function (day, i) {
+      return "\n" + addDays(parseDateKey(plan.start), i).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }).toUpperCase() + "\n" +
+        MEALS.filter(function (m) { return day[m.id].length; }).map(function (m) {
+          return m.label + " : " + day[m.id].map(function (x) { return shortFoodName(plan.foods[x[0]].name) + " " + servingText(plan.foods[x[0]], x[0], x[1]); }).join(", ");
+        }).join("\n");
+    })).join("\n");
+  }
+
+  function showShopView(view) {
+    shopState.view = view;
+    $("shopListView").hidden = view !== "list";
+    $("planView").hidden = view !== "meals";
+    $("shopShare").textContent = view === "meals" ? "Partager les repas" : "Partager la liste";
+    $("shopReset").hidden = view === "meals";
+  }
+
+  function categoryOfPlanFood(id) {
+    var g = shopState.list.groups;
+    for (var c in g) if (g.hasOwnProperty(c) && g[c].some(function (r) { return r.key === id; })) return c;
+    return null;
+  }
+
+  // Refaire le plan efface les cases cochées : on prévient si c'est commencé.
+  function confirmRemake(go) {
+    if (shopStarted()) uiConfirm("Tu as déjà commencé cette liste. La refaire change les repas et décoche tout.", "Refaire", go, true);
+    else go();
+  }
+
+  function setupPlan() {
+    $("shopViews").addEventListener("change", function (ev) { showShopView(ev.target.value); });
+    $("shopVary").checked = readJSON(STORAGE_SHOP_VARY) !== false;
+    $("shopVary").addEventListener("change", function () {
+      var v = $("shopVary").checked;
+      $("shopVary").checked = !v;
+      confirmRemake(function () {
+        $("shopVary").checked = v;
+        writeJSON(STORAGE_SHOP_VARY, v);
+        refreshShopping();
+      });
+    });
+    $("planAgain").addEventListener("click", function () {
+      confirmRemake(function () {
+        var p = readJSON(STORAGE_SHOP_PLAN);
+        withUndo([STORAGE_SHOP_PLAN, STORAGE_SHOP_CHECKED], "Nouveaux repas proposés", function () { newPlan((p && p.seed || 0) + 1); }, refreshShopping);
+      });
+    });
+    $("planDays").addEventListener("click", function (ev) {
+      var eat = ev.target.closest("[data-eat]"), food = ev.target.closest("[data-food]");
+      if (eat) eatPlanMeal(eat.getAttribute("data-eat"));
+      else if (food) { var id = food.getAttribute("data-food"), cat = categoryOfPlanFood(id); if (cat) openSwap(id, cat); }
+    });
   }
 
   // Les cases restent cochées toute la durée de la liste (avant, elles
@@ -4889,18 +5343,24 @@
     $("shopContent").hidden = !profile;
     if (!profile) return;
 
-    var list = buildShoppingList(shopState.days);
+    var plan = currentPlan();
+    if (!plan) return;
+    var list = listFromPlan(plan);
+    renderMealPlan(plan);
     shopState.list = list;
     var checked = loadShopChecked();
+    var now = plannedTargets(profile, plan.days);
+    var moved = Math.abs(now.kcal - plan.target.kcal) >= 50 || Math.abs(now.protein - plan.target.protein) >= 8;
     $("shopDays").value = String(shopState.days);
 
     $("shopNote").textContent = (list.fromJournal
       ? "D'après tes " + list.journalDays + " derniers jours de journal, "
       : "Ton journal est encore trop court (moins de " + SHOP_MIN_DAYS + " jours) : liste de départ, ") +
       "ajustée à ton objectif (" + OBJECTIVE_CONFIG[profile.objective].label.toLowerCase() + ") : " + list.target.kcal.toLocaleString("fr-FR") + " kcal et " + list.target.protein + " g de protéines par jour. " +
-      "Cette liste couvre environ " + list.planned.kcal.toLocaleString("fr-FR") + " kcal et " + list.planned.protein + " g de protéines par jour." +
+      "Cette liste et ces repas couvrent environ " + list.planned.kcal.toLocaleString("fr-FR") + " kcal et " + list.planned.protein + " g de protéines par jour." +
       (Object.keys(loadSwaps()).length && (list.planned.kcal < list.target.kcal * 0.85 || list.planned.protein < list.target.protein * 0.85) ?
-        " C'est trop peu : remplace ou remets un des aliments que tu as enlevés." : "");
+        " C'est trop peu : remplace ou remets un des aliments que tu as enlevés." : "") +
+      (moved ? " Tes cibles ont changé depuis : appuie sur « Proposer d'autres repas »." : "");
 
     var html = "";
     SHOP_ORDER.forEach(function (cat) {
@@ -5025,10 +5485,12 @@
   function saveSwap(to) {
     var key = swapState.key, name = swapState.name;
     swapSheet.close();
-    withUndo([STORAGE_SHOP_SWAPS], to ? name + " → " + to.name : name + " : plus proposé", function () {
-      var swaps = loadSwaps();
-      if (to) delete swaps[to.id]; // il est de nouveau voulu (évite aussi de tourner en rond)
-      swaps[key] = { name: name, to: to ? { id: to.id, name: to.name, kcal: to.kcal, protein: to.protein, fat: to.fat, carbs: to.carbs, portion: to.portion || null } : null };
+    var plan = readJSON(STORAGE_SHOP_PLAN), swaps = loadSwaps();
+    if (to) delete swaps[to.id];
+    var done = plan ? replaceInPlan(plan, key, to, swaps) : to;
+    withUndo([STORAGE_SHOP_SWAPS, STORAGE_SHOP_PLAN], done ? name + " → " + done.name : name + " : plus proposé", function () {
+      if (plan) writeJSON(STORAGE_SHOP_PLAN, plan);
+      swaps[key] = { name: name, to: to ? { id: to.id, name: to.name, kcal: to.kcal, protein: to.protein, fat: to.fat, carbs: to.carbs, portion: to.portion || null, fiber: to.fiber } : null };
       writeJSON(STORAGE_SHOP_SWAPS, swaps);
     }, refreshShopping);
   }
@@ -5057,10 +5519,11 @@
       var b = ev.target.closest("[data-back]");
       if (!b) return;
       var k = b.getAttribute("data-back");
-      withUndo([STORAGE_SHOP_SWAPS], "Aliment remis dans les propositions", function () {
+      withUndo([STORAGE_SHOP_SWAPS, STORAGE_SHOP_PLAN], "Aliment remis dans les propositions", function () {
         var swaps = loadSwaps();
         delete swaps[k];
         writeJSON(STORAGE_SHOP_SWAPS, swaps);
+        if (!shopStarted()) newPlan((readJSON(STORAGE_SHOP_PLAN) || {}).seed || 0);
       }, refreshShopping);
     });
   }
@@ -5085,10 +5548,10 @@
   }
 
   function shareShopping() {
-    var text = shoppingText();
+    var text = shopState.view === "meals" ? planText() : shoppingText();
     if (nativeApp() && nativeCall(function (n) { return n.share(text); })) return;
     if (navigator.share) {
-      navigator.share({ title: "Liste de courses", text: text }).catch(function () {});
+      navigator.share({ title: shopState.view === "meals" ? "Repas" : "Liste de courses", text: text }).catch(function () {});
       return;
     }
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -5100,12 +5563,18 @@
 
   function setupShopping() {
     setupSwap();
+    setupPlan();
     var days = readJSON(STORAGE_SHOP_DAYS);
     if (SHOP_PERIODS.hasOwnProperty(days)) shopState.days = days;
     $("shopDays").addEventListener("change", function () {
-      shopState.days = parseInt($("shopDays").value, 10) || 7;
-      writeJSON(STORAGE_SHOP_DAYS, shopState.days);
-      refreshShopping();
+      var v = parseInt($("shopDays").value, 10) || 7;
+      $("shopDays").value = String(shopState.days); // reste comme avant si on annule
+      confirmRemake(function () {
+        shopState.days = v;
+        writeJSON(STORAGE_SHOP_DAYS, v);
+        $("planDays").innerHTML = "";
+        refreshShopping();
+      });
     });
     $("shopShare").addEventListener("click", shareShopping);
     $("shopReset").addEventListener("click", function () {

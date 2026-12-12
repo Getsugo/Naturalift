@@ -378,7 +378,7 @@
       <div id="shopContent" hidden>
         <div class="card">
           <div class="shop-header">
-            <h2 class="card-title-sm">Liste de courses</h2>
+            <h2 class="card-title-sm">Courses et repas</h2>
             <select id="shopDays" class="shop-days" aria-label="Nombre de jours">
               <option value="3">3 jours</option>
               <option value="7" selected>1 semaine</option>
@@ -386,7 +386,17 @@
               <option value="30">1 mois</option>
             </select>
           </div>
+          <div id="shopViews" class="segmented shop-views" role="radiogroup" aria-label="Affichage">
+            <input type="radio" id="svList" name="shopView" value="list" checked><label for="svList" class="seg-btn">Liste</label>
+            <input type="radio" id="svMeals" name="shopView" value="meals"><label for="svMeals" class="seg-btn">Repas</label>
+          </div>
           <p id="shopNote" class="shop-note"></p>
+          <div id="planView" hidden>
+            <p class="add-meal-total">Touche un aliment pour le changer.</p>
+            <div id="planDays"></div>
+            <button type="button" id="planAgain" class="btn-secondary plan-again">Proposer d'autres repas</button>
+          </div>
+          <div id="shopListView">
           <div id="shopLists"></div>
           <details id="swappedWrap" class="fold" hidden>
             <summary id="swappedTitle"></summary>
@@ -396,6 +406,11 @@
             <input type="text" id="shopAddInput" placeholder="Ajouter un article (ex : liquide vaisselle)" maxlength="80" autocomplete="off">
             <button type="submit" class="chip-btn">+ Ajouter</button>
           </form>
+          </div>
+          <label class="checkbox-row shop-vary">
+            <input type="checkbox" id="shopVary" checked>
+            Varier les repas avec d'autres aliments que ceux de mon journal
+          </label>
           <div class="shop-actions">
             <button type="button" id="shopShare" class="btn-primary">Partager la liste</button>
             <button type="button" id="shopReset" class="btn-ghost">Tout décocher</button>
@@ -827,7 +842,7 @@
       <span id="swapTitle"></span>
       <button type="button" id="swapClose" class="scanner-close" aria-label="Fermer">×</button>
     </div>
-    <button type="button" id="swapRemove" class="btn-secondary">Je n'aime pas : ne plus le proposer</button>
+    <button type="button" id="swapRemove" class="btn-secondary">Je n'aime pas : propose autre chose</button>
     <p class="add-meal-total">Ou choisis ce que tu préfères, la quantité s'adapte :</p>
     <input type="search" id="swapSearch" class="swap-search" placeholder="Chercher un aliment…" aria-label="Chercher un aliment" autocomplete="off">
     <ul id="swapList" class="swap-list"></ul>

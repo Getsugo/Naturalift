@@ -2502,3 +2502,24 @@ input[type="time"]{ color-scheme: dark; color: var(--text); }
 .swap-choice{ width: 100%; min-height: 52px; padding: 8px 14px; text-align: left; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: 15px; font-weight: 700; cursor: pointer; }
 .swap-choice small{ display: block; margin-top: 2px; font-size: 12.5px; font-weight: 500; color: var(--text-muted); }
 .shop-qty{ max-width: 104px; white-space: normal; text-align: right; }
+
+/* Repas proposés */
+.shop-views{ margin: 12px 0; }
+.shop-vary{ margin: 14px 0; }
+.plan-again{ margin: 14px 0 0; }
+.plan-day{ border-bottom: 1px solid var(--border); }
+.plan-day summary{ display: flex; align-items: center; justify-content: space-between; min-height: 60px; cursor: pointer; list-style: none; }
+.plan-day summary::-webkit-details-marker{ display: none; }
+.plan-day summary::after{ content: "›"; font-size: 20px; color: var(--text-muted); transform: rotate(90deg); }
+.plan-day[open] summary::after{ transform: rotate(-90deg); }
+.plan-day-name{ font-size: 15.5px; font-weight: 800; }
+.plan-day-name::first-letter{ text-transform: uppercase; }
+.plan-day-name small{ display: block; margin-top: 2px; font-size: 12.5px; font-weight: 500; color: var(--text-muted); }
+.plan-past{ opacity: .5; }
+.plan-meal{ padding: 10px 12px 4px; margin-bottom: 10px; background: var(--surface-2); border-radius: var(--radius-sm); }
+.plan-meal-head{ display: flex; align-items: center; gap: 8px; }
+.plan-meal .chip-btn{ margin: 0; }
+.plan-meal .chip-btn:disabled{ opacity: .6; }
+.plan-meal ul{ list-style: none; margin: 4px 0 0; padding: 0; }
+.plan-food{ display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 6px 0; background: none; border: 0; border-top: 1px solid var(--border); text-align: left; font-size: 14px; cursor: pointer; }
+.plan-food b{ flex: none; max-width: 55%; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
