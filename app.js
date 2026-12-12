@@ -99,7 +99,7 @@
 
   // Base d'aliments de départ (valeurs usuelles pour 100g, pratiquants naturels).
   var DEFAULT_FOODS = [
-    { id: "d-poulet", name: "Blanc de poulet (cru)", kcal: 165, protein: 31, fat: 3.6, carbs: 0 },
+    { id: "d-poulet", name: "Blanc de poulet (cru)", kcal: 110, protein: 23.4, fat: 1.5, carbs: 0 },
     { id: "d-riz", name: "Riz basmati (cru)", kcal: 350, protein: 7.5, fat: 0.6, carbs: 78 },
     { id: "d-oeuf", name: "Œuf entier", kcal: 155, protein: 13, fat: 11, carbs: 1.1 },
     { id: "d-avoine", name: "Flocons d'avoine", kcal: 375, protein: 13, fat: 7, carbs: 60 },
@@ -120,6 +120,14 @@
     { id: "d-lentilles", name: "Lentilles cuites", kcal: 116, protein: 9, fat: 0.4, carbs: 20 },
     { id: "d-whey", name: "Whey protéine (poudre)", kcal: 380, protein: 75, fat: 6, carbs: 8 }
   ];
+
+  // Fibres pour 100 g des aliments de départ (Ciqual, ANSES).
+  var DEFAULT_FIBER = {
+    "d-poulet": 0, "d-riz": 1.1, "d-oeuf": 0, "d-avoine": 10, "d-fromageblanc": 0, "d-huileolive": 0, "d-pates": 2.9,
+    "d-patatedouce": 3, "d-banane": 2.7, "d-amandes": 12.5, "d-saumon": 0, "d-boeufhache": 0, "d-lait": 0, "d-yaourtgrec": 0,
+    "d-thon": 0, "d-paincomplet": 7.3, "d-brocoli": 2.6, "d-beurrecacahuete": 5, "d-lentilles": 8.5, "d-whey": 0
+  };
+  var FIBER_TARGET = 30; // g par jour, repère ANSES pour un adulte
 
   // Portions usuelles des aliments de départ (« 2 œufs » plutôt que 100 g).
   var DEFAULT_PORTIONS = {
@@ -367,6 +375,25 @@
      Calcul du métabolisme et des macros (Mifflin-St Jeor)
      --------------------------------------------------------- */
 
+  // Rythme selon l'objectif et la masse grasse : plus on est sec, plus la
+  // sèche doit être lente pour garder son muscle ; avec plus de réserves,
+  // elle peut aller un peu plus vite. Prise de masse plus douce si la
+  // masse grasse est déjà haute.
+  function phasePace(objective, sex, bf) {
+    var pace = { adjust: OBJECTIVE_CONFIG[objective].kcalAdjust[sex], weeklyPct: OBJECTIVE_WEEKLY_TARGET_PCT[objective] };
+    if (bf === null) return pace;
+    var pct = bf * 100 - (sex === "F" ? 8 : 0); // repères femme ≈ homme + 8 points
+    if (objective === "seche") {
+      var step = pct < 10 ? [-0.12, -0.35] : pct < 15 ? [-0.16, -0.5] : pct < 25 ? [-0.20, -0.6] : [-0.24, -0.7];
+      pace.adjust = sex === "F" ? step[0] * 0.85 : step[0];
+      pace.weeklyPct = step[1];
+    } else if (objective === "prise" && pct >= 20) {
+      pace.adjust = pace.adjust / 2;
+      pace.weeklyPct = 0.15;
+    }
+    return pace;
+  }
+
   function computeTargets(profile) {
     var sex = profile.sex;
     var age = profile.age;
@@ -375,21 +402,29 @@
     var activity = profile.activity;
     var objective = profile.objective;
 
+    // Masse grasse connue : le métabolisme dépend surtout de la masse
+    // maigre (Katch-McArdle). Sinon, Mifflin-St Jeor.
+    var bf = profileBodyFat(profile);
+    var lean = bf === null ? null : weight * (1 - bf);
     var bmr;
-    if (sex === "H") {
-      bmr = 10 * weight + 6.25 * height - 5 * age + 5;
-    } else {
-      bmr = 10 * weight + 6.25 * height - 5 * age - 161;
-    }
+    if (lean !== null) bmr = 370 + 21.6 * lean;
+    else if (sex === "H") bmr = 10 * weight + 6.25 * height - 5 * age + 5;
+    else bmr = 10 * weight + 6.25 * height - 5 * age - 161;
 
     // Dépense : la formule par défaut, ou la dépense réelle mesurée à
     // partir du journal et des pesées si l'utilisateur l'a adoptée.
     var tdeeFormula = bmr * activity;
     var tdee = profile.tdeeOverride ? profile.tdeeOverride : tdeeFormula;
     var config = OBJECTIVE_CONFIG[objective];
-    var targetKcal = tdee * (1 + config.kcalAdjust[sex]);
+    var pace = phasePace(objective, sex, profile.age < 18 ? null : bf); // pas de sèche accélérée avant 18 ans
+    var targetKcal = tdee * (1 + pace.adjust);
+    // Jamais sous le métabolisme de base en sèche.
+    if (objective === "seche") targetKcal = Math.max(targetKcal, Math.min(bmr, tdee));
 
+    // Les repères en g/kg valent pour quelqu'un d'assez sec (15 % homme,
+    // 25 % femme) : avec la masse grasse, on les applique à la masse maigre.
     var proteinG = config.proteinPerKg[sex] * weight;
+    if (lean !== null) proteinG = config.proteinPerKg[sex] * lean / (sex === "H" ? 0.85 : 0.75);
     var fatFromRatio = config.fatPerKg[sex] * weight;
     var fatFloor = FAT_FLOOR_PER_KG[sex] * weight;
     var fatG = Math.max(fatFromRatio, fatFloor);
@@ -403,7 +438,9 @@
       tdee: round(tdee),
       tdeeFormula: round(tdeeFormula),
       tdeeSource: profile.tdeeOverride ? "real" : "formula",
-      kcalAdjustPct: round(config.kcalAdjust[sex] * 100),
+      tdeeLean: lean !== null,
+      kcalAdjustPct: tdee > 0 ? round((targetKcal / tdee - 1) * 100) : 0,
+      weeklyPct: pace.weeklyPct,
       kcal: round(targetKcal),
       protein: round(proteinG),
       fat: round(fatG),
@@ -422,6 +459,7 @@
       foods = DEFAULT_FOODS.map(function (f) {
         var copy = { id: f.id, name: f.name, kcal: f.kcal, protein: f.protein, fat: f.fat, carbs: f.carbs };
         if (DEFAULT_PORTIONS[f.id]) copy.portion = DEFAULT_PORTIONS[f.id];
+        if (DEFAULT_FIBER[f.id] !== undefined) copy.fiber = DEFAULT_FIBER[f.id];
         return copy;
       });
       writeJSON(STORAGE_FOODS, foods);
@@ -440,6 +478,27 @@
     }
     saveFoods(foods);
     writeJSON(STORAGE_PORTIONS_SEEDED, true);
+  }
+
+  // Une seule fois, pour une base créée avant le 12/12/2026 :
+  // - « Blanc de poulet (cru) » avait les valeurs du poulet CUIT ; on ne
+  //   corrige que s'il n'a pas été modifié à la main ;
+  // - les fibres sont ajoutées aux aliments reconnus.
+  // Le journal déjà enregistré n'est pas touché.
+  var STORAGE_FOODS_FIXED = "nl_foods_fix_v2";
+  function upgradeFoods() {
+    if (readJSON(STORAGE_FOODS_FIXED)) return;
+    var foods = loadFoods();
+    var byName = {};
+    (getCiqual() || []).forEach(function (c) { if (c.fiber !== null) byName[c.norm] = c.fiber; });
+    foods.forEach(function (f) {
+      if (f.id === "d-poulet" && f.kcal === 165 && f.protein === 31) { f.kcal = 110; f.protein = 23.4; f.fat = 1.5; }
+      if (f.fiber !== undefined) return;
+      var known = byName[normalizeText(f.name)];
+      if (DEFAULT_FIBER[f.id] !== undefined) f.fiber = DEFAULT_FIBER[f.id];
+      else if (known !== undefined) f.fiber = round1(known);
+    });
+    if (writeJSON(STORAGE_FOODS, foods)) writeJSON(STORAGE_FOODS_FIXED, true);
   }
 
   function saveFoods(foods) {
@@ -493,7 +552,7 @@
 
   /* ---------------------------------------------------------
      Bases d'aliments prêtes à l'emploi
-     - Ciqual (ANSES) : ~3 200 aliments génériques français, valeurs de
+     - Ciqual (ANSES) : ~3 460 aliments génériques français, valeurs de
        laboratoire, embarqués dans ciqual.js (marche hors ligne).
      - Open Food Facts : produits de marque, recherche par nom en ligne.
      Un aliment choisi dans l'une de ces bases est copié dans « ta base »,
@@ -534,10 +593,10 @@
     var src = window.CIQUAL;
     if (!src || !src.foods) return null;
     ciqualIndex = src.foods.map(function (f) {
-      return { code: f[0], name: f[1], group: f[2], kcal: f[3], protein: f[4], carbs: f[5], fat: f[6], norm: normalizeText(f[1]) };
+      return { code: f[0], name: f[1], group: f[2], kcal: f[3], protein: f[4], carbs: f[5], fat: f[6], fiber: typeof f[7] === "number" ? f[7] : null, norm: normalizeText(f[1]) };
     });
     USUAL_FOODS.forEach(function (u, i) {
-      ciqualIndex.push({ code: "u" + i, name: u[0], group: "usuel", kcal: u[1], protein: u[2], carbs: u[3], fat: u[4], portion: u[5], norm: normalizeText(u[0]) });
+      ciqualIndex.push({ code: "u" + i, name: u[0], group: "usuel", kcal: u[1], protein: u[2], carbs: u[3], fat: u[4], portion: u[5], fiber: null, norm: normalizeText(u[0]) });
     });
     return ciqualIndex;
   }
@@ -577,8 +636,15 @@
     return out.slice(0, limit).map(function (o) {
       var f = o.f;
       return { id: "ciq-" + f.code, name: f.name, kcal: round(f.kcal), protein: round1(f.protein), fat: round1(f.fat), carbs: round1(f.carbs),
+        fiber: f.fiber === null ? undefined : round1(f.fiber),
         portion: f.portion || null, source: f.group === "usuel" ? "usuel" : "ciqual" };
     });
+  }
+
+  // Fibres Open Food Facts : souvent absentes des étiquettes → inconnues, pas zéro.
+  function offFiber(n) {
+    var v = parseNum(n["fiber_100g"]);
+    return isNaN(v) || v < 0 || v > 100 ? undefined : round1(v);
   }
 
   // Recherche par nom sur Open Food Facts (produits de marque).
@@ -603,7 +669,7 @@
           var q = parseNum(p.serving_quantity);
           out.push({
             id: "off-" + (p.code || out.length), name: String(name).slice(0, 80), barcode: p.code || null,
-            kcal: round(kcal), protein: round1(prot), fat: round1(n["fat_100g"] || 0), carbs: round1(n["carbohydrates_100g"] || 0),
+            kcal: round(kcal), protein: round1(prot), fat: round1(n["fat_100g"] || 0), carbs: round1(n["carbohydrates_100g"] || 0), fiber: offFiber(n),
             portion: (!isNaN(q) && q > 0 && q < 2000) ? { label: "portion", grams: round1(q) } : null,
             source: "off"
           });
@@ -621,7 +687,7 @@
     var portion = food.portion || null;
     // Œufs Ciqual : on compte à l'unité (≈ 55 g sans coquille).
     if (!portion && /^(oeuf|œuf)\b/i.test(food.name)) portion = { label: "œuf", grams: 55 };
-    createFood({ name: food.name, kcal: food.kcal, protein: food.protein, fat: food.fat, carbs: food.carbs, barcode: food.barcode || null, portion: portion });
+    createFood({ name: food.name, kcal: food.kcal, protein: food.protein, fat: food.fat, carbs: food.carbs, fiber: food.fiber, barcode: food.barcode || null, portion: portion });
     return findFoodByName(loadFoods(), food.name);
   }
 
@@ -637,6 +703,7 @@
       barcode: data.barcode || null
     };
     if (data.portion) food.portion = data.portion;
+    if (data.fiber !== undefined && data.fiber !== null) food.fiber = data.fiber;
     foods.push(food);
     saveFoods(foods);
     return foods;
@@ -651,6 +718,8 @@
     food.protein = data.protein;
     food.fat = data.fat;
     food.carbs = data.carbs;
+    if (data.fiber === null) delete food.fiber;
+    else if (data.fiber !== undefined) food.fiber = data.fiber;
     if (data.barcode !== undefined) food.barcode = data.barcode;
     if (data.portion !== undefined) {
       if (data.portion) food.portion = data.portion;
@@ -712,25 +781,24 @@
   function computeWeightStats(sorted) {
     if (sorted.length === 0) return null;
     var latest = sorted[sorted.length - 1];
-    var today = new Date();
+    var today = parseDateKey(todayKey());
 
-    function findClosestBefore(daysAgo) {
-      var targetTime = addDays(today, -daysAgo).getTime();
-      var best = null;
-      for (var i = 0; i < sorted.length; i++) {
-        if (parseDateKey(sorted[i].date).getTime() <= targetTime) best = sorted[i];
-      }
-      return best;
+    // Moyenne des pesées entre il y a `from` et `to` jours : une pesée
+    // seule bouge de 1 kg avec l'eau, la comparer à une autre ne dit rien.
+    function avg(from, to, min) {
+      var a = addDays(today, -from).getTime(), b = addDays(today, -to).getTime();
+      var v = sorted.filter(function (w) { var t = parseDateKey(w.date).getTime(); return t <= a && t >= b; });
+      if (v.length < min) return null;
+      return v.reduce(function (s, w) { return s + w.weight; }, 0) / v.length;
     }
-
-    var ref7 = findClosestBefore(7);
-    var ref30 = findClosestBefore(30);
+    var now = avg(0, 6, 2), prev = avg(7, 13, 2), month = avg(27, 35, 2);
 
     return {
       current: latest.weight,
       currentDate: latest.date,
-      change7: ref7 && ref7.date !== latest.date ? round1(latest.weight - ref7.weight) : null,
-      change30: ref30 && ref30.date !== latest.date ? round1(latest.weight - ref30.weight) : null
+      average7: now === null ? null : round1(now),
+      change7: now !== null && prev !== null ? round1(now - prev) : null,
+      change30: now !== null && month !== null ? round1(now - month) : null
     };
   }
 
@@ -742,9 +810,9 @@
       return '<div class="weight-stat-cell"><span class="ws-label">' + label + '</span><span class="' + cls + '">' + display + '</span></div>';
     }
     var html =
-      '<div class="weight-stat-cell"><span class="ws-label">Actuel</span><span class="ws-value">' + fmtNum(stats.current) + ' kg</span></div>' +
-      cell("7 jours", stats.change7) +
-      cell("30 jours", stats.change30);
+      '<div class="weight-stat-cell"><span class="ws-label">' + (stats.average7 === null ? 'Actuel' : 'Moy. 7 j') + '</span><span class="ws-value">' + fmtNum(stats.average7 === null ? stats.current : stats.average7) + ' kg</span></div>' +
+      cell("1 semaine", stats.change7) +
+      cell("1 mois", stats.change30);
     $("weightStatsGrid").innerHTML = html;
   }
 
@@ -852,10 +920,10 @@
     return { perWeek: (avgTail - avgHead) / (daysSpan / 7), currentWeight: avgTail };
   }
 
-  function buildWeightSuggestion(trend, objective, currentWeight) {
+  function buildWeightSuggestion(trend, objective, currentWeight, weeklyPct) {
     if (!trend || !objective || !OBJECTIVE_WEEKLY_TARGET_PCT.hasOwnProperty(objective)) return null;
 
-    var targetPct = OBJECTIVE_WEEKLY_TARGET_PCT[objective];
+    var targetPct = weeklyPct;
     var targetKgPerWeek = (targetPct / 100) * currentWeight;
     var actual = trend.perWeek;
 
@@ -960,6 +1028,9 @@
     $("weightError").hidden = true;
 
     refreshMeasurements();
+    renderBodyCard();
+    renderPhotos();
+    $("weightHistCard").hidden = weights.length === 0;
 
     if (weights.length === 0) {
       $("weightEmpty").hidden = false;
@@ -979,7 +1050,8 @@
     var profile = readJSON(STORAGE_PROFILE);
     refreshProfileWeightSync(weights, profile);
     var suggestionEl = $("weightSuggestion");
-    var msg = profile ? buildWeightSuggestion(computeWeightTrendPerWeek(weights), profile.objective, stats.current) : null;
+    // Le bilan de la semaine (accueil) remplace ce conseil dès qu'il a assez de données.
+    var msg = profile && estimateRealTdee().status !== "ok" ? buildWeightSuggestion(computeWeightTrendPerWeek(weights), profile.objective, stats.current, computeTargets(profile).weeklyPct) : null;
     if (msg) {
       $("weightSuggestionText").textContent = msg;
       suggestionEl.hidden = false;
@@ -1035,9 +1107,10 @@
     chest: "Poitrine",
     hips: "Hanches",
     arm: "Bras",
-    thigh: "Cuisse"
+    thigh: "Cuisse",
+    neck: "Cou"
   };
-  var MEASUREMENT_FIELDS = ["waist", "chest", "hips", "arm", "thigh"];
+  var MEASUREMENT_FIELDS = ["waist", "chest", "hips", "arm", "thigh", "neck"];
 
   function loadMeasurements() {
     var m = readJSON(STORAGE_MEASUREMENTS);
@@ -1081,6 +1154,7 @@
     $("measHips").value = latestByField.hips !== undefined ? fmtNum(latestByField.hips) : "";
     $("measArm").value = latestByField.arm !== undefined ? fmtNum(latestByField.arm) : "";
     $("measThigh").value = latestByField.thigh !== undefined ? fmtNum(latestByField.thigh) : "";
+    $("measNeck").value = latestByField.neck !== undefined ? fmtNum(latestByField.neck) : "";
 
     var cutoff = addDays(new Date(), -30).getTime();
     var trendHtml = "";
@@ -1134,7 +1208,8 @@
       chest: parseNum($("measChest").value),
       hips: parseNum($("measHips").value),
       arm: parseNum($("measArm").value),
-      thigh: parseNum($("measThigh").value)
+      thigh: parseNum($("measThigh").value),
+      neck: parseNum($("measNeck").value)
     };
     var hasAny = false;
     for (var k = 0; k < MEASUREMENT_FIELDS.length; k++) {
@@ -1233,10 +1308,11 @@
         if (!record) return;
         withUndo([STORAGE_HISTORY], "« " + fav.name + " » ajouté", function () {
           for (var m = 0; m < fav.items.length; m++) {
-            var item = fav.items[m];
-            addFoodToDay(record.date, copyEntryFields(item));
+            var copy = copyEntryFields(fav.items[m]);
+            copy.meal = addState.meal;
+            addFoodToDay(record.date, copy);
           }
-        }, refreshTracker);
+        }, function () { refreshTracker(); refreshAddSheet(); });
       });
     }
   }
@@ -1541,6 +1617,8 @@
       note.textContent = text;
     }
 
+    $("sleepRowValue").textContent = wake ? "Au lit à " + $("sleepBedtime").textContent + " · réveil " + hhmm(wake) : "Aucun réveil programmé";
+
     if (!app) {
       status.textContent = "Calcul manuel";
       status.className = "chip chip-muted";
@@ -1835,7 +1913,13 @@
     };
   }
 
+  // Les photos de suivi sont lues d'abord (base à part), puis tout part
+  // dans un seul fichier.
   function exportAllData() {
+    allPhotos(writeExport);
+  }
+
+  function writeExport(photos) {
     var payload = {
       app: "NaturaLift",
       version: 1,
@@ -1846,7 +1930,9 @@
       weights: readJSON(STORAGE_WEIGHTS),
       measurements: readJSON(STORAGE_MEASUREMENTS),
       favorites: readJSON(STORAGE_FAVORITES),
-      usage: readJSON(STORAGE_USAGE)
+      usage: readJSON(STORAGE_USAGE),
+      bodyfat: readJSON(STORAGE_BODYFAT),
+      bodyPhotos: photos
     };
     var json = JSON.stringify(payload, null, 2);
     var fileName = "naturalift-sauvegarde-" + todayKey() + ".json";
@@ -1929,6 +2015,8 @@
       var n = cleanNum(src[keys[i]], 0, max);
       out[keys[i]] = n === null ? 0 : n;
     }
+    var fiber = cleanNum(src.fiber, 0, max);
+    if (fiber !== null) out.fiber = fiber;
     return out;
   }
 
@@ -1945,8 +2033,12 @@
     if (!name) return null;
     var m = cleanMacros(src, 100000);
     var e = { id: ID_RE.test(src.id) ? src.id : genId("entry"), name: name, kcal: m.kcal, protein: m.protein, fat: m.fat, carbs: m.carbs };
+    if (m.fiber !== undefined) e.fiber = m.fiber;
+    if (mealById(src.meal)) e.meal = src.meal;
     var grams = cleanNum(src.grams, 0.1, 100000);
     if (grams) e.grams = grams;
+    var cooked = cleanNum(src.cookedGrams, 0.1, 100000);
+    if (cooked) e.cookedGrams = cooked;
     var per100 = cleanMacros(src.per100, 10000);
     if (per100) e.per100 = per100;
     if (ID_RE.test(src.foodId)) e.foodId = src.foodId;
@@ -1968,6 +2060,7 @@
     var f = { id: ID_RE.test(src.id) ? src.id : genId("food"), name: name, kcal: m.kcal, protein: m.protein, fat: m.fat, carbs: m.carbs, barcode: BARCODE_RE.test(src.barcode) ? src.barcode : null };
     var portion = cleanPortion(src.portion);
     if (portion) f.portion = portion;
+    if (m.fiber !== undefined) f.fiber = m.fiber;
     return f;
   }
 
@@ -2009,6 +2102,11 @@
         if (rStart && rStep) profile.ramp = { enabled: !!p.ramp.enabled, startKcal: round(rStart), stepKcal: round(rStep), startDate: p.ramp.startDate };
       }
       if (typeof p.stepsAdjust === "boolean") profile.stepsAdjust = p.stepsAdjust;
+      var pbf = cleanNum(p.bodyFat, 3, 60), goalBf = cleanNum(p.goalBf, 3, 50);
+      if (pbf !== null) profile.bodyFat = pbf;
+      if (goalBf !== null) profile.goalBf = goalBf;
+      if (p.useBf === false) profile.useBf = false;
+      if (DATE_RE.test(p.lastReview || "")) profile.lastReview = p.lastReview;
       if (profile.age !== null && profile.weight !== null && profile.height !== null) {
         // Les cibles sont recalculées, jamais reprises du fichier.
         profile.targets = computeTargets(profile);
@@ -2061,6 +2159,15 @@
         return any ? row : null;
       });
     }
+
+    if (data.bodyfat instanceof Array) {
+      out.bodyfat = cleanList(data.bodyfat, function (m) {
+        if (!m || !DATE_RE.test(m.date) || !BODY_METHODS.hasOwnProperty(m.method)) return null;
+        var bf = cleanNum(m.bf, 3, 60);
+        return bf === null ? null : { id: m.id && ID_RE.test(m.id) ? m.id : genId("bf"), date: m.date, method: m.method, bf: round1(bf) };
+      });
+    }
+    if (data.bodyPhotos instanceof Array) out.bodyPhotos = cleanList(data.bodyPhotos, cleanBodyPhoto);
 
     if (data.favorites instanceof Array) {
       out.favorites = cleanList(data.favorites, function (f) {
@@ -2126,9 +2233,14 @@
     if (data.measurements) writeJSON(STORAGE_MEASUREMENTS, data.measurements);
     if (data.favorites) writeJSON(STORAGE_FAVORITES, data.favorites);
     if (data.usage) writeJSON(STORAGE_USAGE, data.usage);
+    if (data.bodyfat) writeJSON(STORAGE_BODYFAT, data.bodyfat);
+    try { localStorage.removeItem(STORAGE_FOODS_FIXED); } catch (e) { /* noop */ } // une vieille sauvegarde est remise à jour aussi
 
-    showBackupStatus("Import réussi. Rechargement de l'application…", false);
-    window.setTimeout(function () { window.location.reload(); }, 800);
+    var photos = data.bodyPhotos || [];
+    photoDb("readwrite", function (st) { photos.forEach(function (p) { st.put(p); }); return null; }, function () {
+      showBackupStatus("Import réussi. Rechargement de l'application…", false);
+      window.setTimeout(function () { window.location.reload(); }, 800);
+    });
   }
 
   /* ---------------------------------------------------------
@@ -2173,6 +2285,7 @@
           protein: round1(nutr["proteins_100g"] || 0),
           fat: round1(nutr["fat_100g"] || 0),
           carbs: round1(nutr["carbohydrates_100g"] || 0),
+          fiber: offFiber(nutr),
           // Portion indiquée par le fabricant (ex : 30 g de céréales).
           portion: (function () {
             var q = parseNum(p.serving_quantity);
@@ -2247,6 +2360,7 @@
     stopScannerCamera();
     $("scannerOverlay").hidden = true;
     $("scannerReader").innerHTML = "";
+    popBack(closeScanner);
   }
 
   function scannerFound(code) {
@@ -2410,6 +2524,7 @@
     scannerState.active = true;
     scannerState.votes = {};
     $("scannerOverlay").hidden = false;
+    pushBack(closeScanner);
     $("scannerHint").hidden = false;
     $("scannerHint").textContent = SCAN_HINT;
     $("scannerError").hidden = true;
@@ -2563,12 +2678,60 @@
   // Valeurs d'une quantité donnée à partir des valeurs pour 100 g.
   function macrosFor(per100, grams) {
     var f = grams / 100;
-    return {
+    var m = {
       kcal: round(per100.kcal * f),
       protein: round1(per100.protein * f),
       fat: round1(per100.fat * f),
       carbs: round1(per100.carbs * f)
     };
+    if (typeof per100.fiber === "number") m.fiber = round1(per100.fiber * f);
+    return m;
+  }
+
+  // Valeurs pour 100 g gardées avec une entrée du journal.
+  function per100Of(food) {
+    var p = { kcal: food.kcal, protein: food.protein, fat: food.fat, carbs: food.carbs };
+    if (typeof food.fiber === "number") p.fiber = food.fiber;
+    return p;
+  }
+
+  // Fibres d'une journée. Les aliments sans valeur connue sont comptés à
+  // part : le total affiché est alors un minimum.
+  function dayFiber(entries) {
+    var byId = {};
+    loadFoods().forEach(function (f) { byId[f.id] = f; });
+    var out = { grams: 0, unknown: 0 };
+    entries.forEach(function (e) {
+      var food = e.foodId ? byId[e.foodId] : null;
+      if (typeof e.fiber === "number") out.grams += e.fiber;
+      else if (food && typeof food.fiber === "number" && e.grams) out.grams += food.fiber * e.grams / 100;
+      else out.unknown++;
+    });
+    out.grams = round(out.grams);
+    return out;
+  }
+
+  /* ----- Cru / cuit -----
+     Les valeurs d'un aliment « cru » valent pour le poids cru. Si on pèse
+     l'assiette une fois cuite, on revient au poids cru : le riz et les
+     pâtes prennent de l'eau, la viande et le poisson en perdent.
+     Rapports poids cuit / poids cru tirés des paires cru-cuit de Ciqual. */
+  var COOK_YIELDS = [
+    [/\briz\b/, 2.4], [/\bpates\b|spaghetti|macaroni|penne/, 2.3], [/lentille|pois chiche|haricot/, 2.5],
+    [/quinoa/, 2.4], [/semoule|couscous/, 2.1], [/boulgour/, 2.6],
+    [/poulet|dinde|volaille|canard/, 0.78], [/boeuf|steak|veau|porc|agneau/, 0.8],
+    [/saumon|cabillaud|colin|merlu|truite|poisson/, 0.87]
+  ];
+  var RAW_IDS = { "d-boeufhache": true, "d-saumon": true };
+  function cookYield(food) {
+    if (!food) return null;
+    var n = normalizeText(food.name);
+    if (/\bcuite?s?\b|grille|roti|appertis|fume|seche et sale/.test(n)) return null;
+    var legume = /lentille|pois chiche|haricot/.test(n);
+    if (!RAW_IDS[food.id] && !/\bcru(e|s|es)?\b/.test(n) && !(legume && /\bsec(he)?s?\b/.test(n))) return null;
+    if (legume && /vert/.test(n) && !/lentille/.test(n)) return null; // haricots verts : légume frais
+    for (var i = 0; i < COOK_YIELDS.length; i++) if (COOK_YIELDS[i][0].test(n)) return COOK_YIELDS[i][1];
+    return null;
   }
 
   function macrosLine(m) {
@@ -2580,6 +2743,7 @@
     if (e.portionQty && e.portionLabel && e.grams) {
       return fmtNum(round1(e.portionQty)) + " × " + e.portionLabel + " (" + fmtNum(round1(e.grams)) + " g)";
     }
+    if (e.cookedGrams) return fmtNum(round1(e.cookedGrams)) + " g cuit (" + fmtNum(round(e.grams)) + " g cru)";
     return e.grams ? fmtNum(round1(e.grams)) + " g" : "";
   }
 
@@ -2587,7 +2751,7 @@
   // veille…). La photo n'est pas reprise : elle pèse lourd.
   function copyEntryFields(src) {
     var out = { name: src.name, kcal: src.kcal, protein: src.protein, fat: src.fat, carbs: src.carbs };
-    var extra = ["grams", "per100", "foodId", "barcode", "portionLabel", "portionQty", "portionGrams"];
+    var extra = ["grams", "per100", "foodId", "barcode", "portionLabel", "portionQty", "portionGrams", "fiber", "cookedGrams", "meal"];
     for (var i = 0; i < extra.length; i++) {
       if (src[extra[i]] !== undefined && src[extra[i]] !== null) out[extra[i]] = src[extra[i]];
     }
@@ -2667,6 +2831,7 @@
 
   function dayStatus(record) {
     if (!record || record.entries.length === 0) return "none";
+    if (record.date === todayKey()) return "progress"; // pas finie : pas de jugement
     var totals = sumEntries(record.entries);
     var t = effectiveTargetsFor(record);
     if (!t || t.kcal <= 0) return "none";
@@ -2712,7 +2877,7 @@
         status = round(pct) + "\u00a0% de la cible";
         statusCls = isOver ? "gs-over" : (pct >= d.okFrom ? "gs-ok" : "gs-left");
       } else if (isOver) {
-        status = "+" + round(value - target) + " " + d.unit + " de trop";
+        status = "+" + round(value - target) + " " + d.unit + " au-dessus";
         statusCls = "gs-over";
       } else if (pct >= d.okFrom) {
         status = "✓ Atteint";
@@ -2893,7 +3058,7 @@
     var meta = computeTargets(profile);
     var adj = meta.kcalAdjustPct;
     var adjLabel = adj === 0 ? "sans ajustement" : (adj > 0 ? "+" : "−") + Math.abs(adj) + "\u00a0%";
-    $("kcalSource").textContent = (meta.tdeeSource === "real" ? "Ta dépense réelle mesurée (" : "Ta dépense estimée par formule (") +
+    $("kcalSource").textContent = (meta.tdeeSource === "real" ? "Ta dépense réelle mesurée (" : (meta.tdeeLean ? "Ta dépense estimée avec ta masse maigre (" : "Ta dépense estimée par formule (")) +
       meta.tdee.toLocaleString("fr-FR") + " kcal), " + adjLabel + ".";
 
     var macroKeys = ["protein", "fat", "carbs"];
@@ -3030,11 +3195,13 @@
     $("settingsOverlay").hidden = false;
     $("settingsOverlay").scrollTop = 0;
     document.body.classList.add("no-scroll");
+    pushBack(closeSettings);
   }
 
   function closeSettings() {
     $("settingsOverlay").hidden = true;
     document.body.classList.remove("no-scroll");
+    popBack(closeSettings);
     refreshActiveTab();
   }
 
@@ -3073,6 +3240,10 @@
     if (previous && previous.tdeeOverride) profile.tdeeOverride = previous.tdeeOverride;
     if (previous && previous.ramp) profile.ramp = previous.ramp;
     if (previous && previous.stepsAdjust !== undefined) profile.stepsAdjust = previous.stepsAdjust;
+    ["bodyFat", "useBf", "lastReview"].forEach(function (k) {
+      if (previous && previous[k] !== undefined && previous.sex === sex) profile[k] = previous[k];
+    });
+    if (previous && previous.objective === profile.objective && previous.goalBf) profile.goalBf = previous.goalBf;
 
     var targets = applyProfile(profile);
     $("welcomeNote").hidden = true;
@@ -3104,16 +3275,22 @@
       return !!(match && match.portion && cfg.unitPortion.checked);
     }
 
+    function usingCooked(match) {
+      return !!(match && !usingPortion(match) && cookYield(match) && cfg.cookDone.checked);
+    }
+
     // Quantité saisie convertie en grammes (NaN si invalide).
     function gramsFromInput(match) {
       var qty = parseNum(cfg.gramsInput.value);
       if (isNaN(qty) || qty <= 0) return NaN;
-      return usingPortion(match) ? qty * match.portion.grams : qty;
+      if (usingPortion(match)) return qty * match.portion.grams;
+      return usingCooked(match) ? qty / cookYield(match) : qty;
     }
 
     function updateUnitUI(match) {
       var portionMode = usingPortion(match);
-      cfg.gramsLabel.textContent = portionMode ? "Nombre de portions (" + match.portion.label + ")" : "Quantité (g)";
+      cfg.gramsLabel.textContent = portionMode ? "Nombre de portions (" + match.portion.label + ")" : (usingCooked(match) ? "Quantité cuite (g)" : "Quantité (g)");
+      cfg.cookRow.hidden = portionMode || !cookYield(match);
       updateTotal(match);
     }
 
@@ -3121,7 +3298,7 @@
       if (!match) { cfg.totalPreview.hidden = true; return; }
       var grams = gramsFromInput(match);
       if (isNaN(grams)) { cfg.totalPreview.hidden = true; return; }
-      cfg.totalPreview.textContent = "= " + (usingPortion(match) ? fmtNum(round1(grams)) + " g · " : "") + macrosLine(macrosFor(match, grams));
+      cfg.totalPreview.textContent = (usingCooked(match) ? "" : "= ") + (usingPortion(match) ? fmtNum(round1(grams)) + " g · " : (usingCooked(match) ? "≈ " + round(grams) + " g cru · " : "")) + macrosLine(macrosFor(match, grams));
       cfg.totalPreview.hidden = false;
     }
 
@@ -3134,6 +3311,8 @@
 
     cfg.unitPortion.addEventListener("change", onUnitChange);
     cfg.unitGrams.addEventListener("change", onUnitChange);
+    cfg.cookRaw.addEventListener("change", function () { updateUnitUI(currentExactMatch()); });
+    cfg.cookDone.addEventListener("change", function () { updateUnitUI(currentExactMatch()); });
     cfg.gramsInput.addEventListener("input", function () { updateTotal(currentExactMatch()); });
 
     /* ---------- Mode "Ma base" (recherche + autocomplétion) ---------- */
@@ -3149,6 +3328,7 @@
         cfg.noMatchEl.hidden = cfg.searchInput.value.trim() === "" || !cfg.suggestionsEl.hidden;
         cfg.dbSubmitBtn.disabled = true;
         cfg.unitRow.hidden = true;
+        cfg.cookRow.hidden = true;
         cfg.totalPreview.hidden = true;
         cfg.gramsLabel.textContent = "Quantité (g)";
         if (lastMatchId !== null) { cfg.unitGrams.checked = true; cfg.gramsInput.value = "100"; }
@@ -3158,6 +3338,7 @@
       // Nouvel aliment choisi : par défaut en portion s'il en a une.
       if (match.id !== lastMatchId) {
         lastMatchId = match.id;
+        cfg.cookRaw.checked = true;
         if (match.portion) {
           cfg.unitPortionLabel.textContent = match.portion.label + " (" + fmtNum(match.portion.grams) + " g)";
           cfg.unitPortion.checked = true;
@@ -3324,7 +3505,7 @@
         grams: round1(grams),
         // Valeurs pour 100 g gardées : permettent de modifier la
         // quantité plus tard sans dépendre de la base d'aliments.
-        per100: { kcal: match.kcal, protein: match.protein, fat: match.fat, carbs: match.carbs },
+        per100: per100Of(match),
         foodId: match.id
       };
       if (usingPortion(match)) {
@@ -3332,10 +3513,12 @@
         entry.portionQty = round1(parseNum(cfg.gramsInput.value));
         entry.portionGrams = match.portion.grams;
       }
+      if (usingCooked(match)) entry.cookedGrams = round1(parseNum(cfg.gramsInput.value));
+      if (m.fiber !== undefined) entry.fiber = m.fiber;
 
       var dateKey = cfg.getDateKey();
       if (!dateKey) return;
-      if (!addFoodToDay(dateKey, entry)) return;
+      if (!cfg.save(dateKey, entry)) return;
       bumpUsage(match.id);
       renderFrequentChips(cfg);
 
@@ -3343,6 +3526,7 @@
       cfg.gramsInput.value = "100";
       cfg.unitGrams.checked = true;
       cfg.unitRow.hidden = true;
+      cfg.cookRow.hidden = true;
       cfg.totalPreview.hidden = true;
       cfg.gramsLabel.textContent = "Quantité (g)";
       lastMatchId = null;
@@ -3377,7 +3561,7 @@
 
       // Échec = stockage plein (souvent la photo) : writeJSON a déjà
       // prévenu, on garde le formulaire rempli pour réessayer sans photo.
-      if (!addFoodToDay(dateKey, entry)) return;
+      if (!cfg.save(dateKey, entry)) return;
 
       cfg.manualForm.reset();
       cfg.photoCtrl.clear();
@@ -3405,6 +3589,7 @@
       scan.proteinInput.value = fmtNum(data.protein);
       scan.fatInput.value = fmtNum(data.fat);
       scan.carbsInput.value = fmtNum(data.carbs);
+      scan.fiberInput.value = typeof data.fiber === "number" ? fmtNum(data.fiber) : "";
       // Portion du fabricant ou de ta base : proposée en un tap, et
       // utilisée comme quantité par défaut (c'est souvent ce qu'on mange).
       scanPortion = data.portion || null;
@@ -3501,6 +3686,8 @@
         fat: parseNum(scan.fatInput.value) || 0,
         carbs: parseNum(scan.carbsInput.value) || 0
       };
+      var fiberVal = parseNum(scan.fiberInput.value);
+      if (!isNaN(fiberVal) && fiberVal >= 0) per100.fiber = fiberVal;
       var barcodeVal = scan.form.getAttribute("data-barcode") || null;
 
       var m = macrosFor(per100, grams);
@@ -3514,16 +3701,17 @@
         per100: per100,
         barcode: barcodeVal
       };
+      if (m.fiber !== undefined) entry.fiber = m.fiber;
 
       var dateKey = cfg.getDateKey();
       if (!dateKey) return;
-      if (!addFoodToDay(dateKey, entry)) return;
+      if (!cfg.save(dateKey, entry)) return;
 
       if (scan.saveToDbCheckbox.checked) {
         var foods = loadFoods();
         var existing = findFoodByName(foods, name);
         if (!existing) {
-          createFood({ name: name, kcal: per100.kcal, protein: per100.protein, fat: per100.fat, carbs: per100.carbs, barcode: barcodeVal, portion: scanPortion });
+          createFood({ name: name, kcal: per100.kcal, protein: per100.protein, fat: per100.fat, carbs: per100.carbs, fiber: per100.fiber, barcode: barcodeVal, portion: scanPortion });
         } else if (barcodeVal && !existing.barcode) {
           // Aliment déjà présent par nom mais pas encore lié à ce code-barres.
           updateFoodRecord(existing.id, { name: existing.name, kcal: existing.kcal, protein: existing.protein, fat: existing.fat, carbs: existing.carbs, barcode: barcodeVal });
@@ -3547,7 +3735,8 @@
     }
 
     cfg.modeDb.addEventListener("change", function () { showMode("db"); });
-    cfg.modeScan.addEventListener("change", function () { showMode("scan"); });
+    // « Scanner » ouvre la caméra tout de suite : un geste de moins.
+    cfg.modeScan.addEventListener("change", function () { showMode("scan"); openScanner(handleBarcode); });
     cfg.modeManual.addEventListener("change", function () { showMode("manual"); });
 
     renderFrequentChips(cfg);
@@ -3578,47 +3767,6 @@
     return formatDateLong(key);
   }
 
-  function renderFoodListInto(listEl, emptyEl, entries, onOpen, onDelete) {
-    if (entries.length === 0) {
-      listEl.innerHTML = "";
-      emptyEl.hidden = false;
-      return;
-    }
-    emptyEl.hidden = true;
-
-    var html = "";
-    for (var i = entries.length - 1; i >= 0; i--) {
-      var e = entries[i];
-      var qty = entryQtyText(e);
-      var photo = safePhoto(e.photo);
-      var thumb = photo ? '<img class="food-thumb" src="' + photo + '" alt="">' : '';
-      var id = escapeHtml(e.id);
-      html +=
-        '<li class="food-item">' +
-          '<button type="button" class="food-open" data-id="' + id + '" aria-label="Modifier ' + escapeHtml(e.name) + '">' + thumb +
-            '<span class="food-name">' + escapeHtml(e.name) +
-              '<span class="food-macros">' + (qty ? escapeHtml(qty) + ' · ' : '') + 'P ' + fmtNum(round1(e.protein)) + ' · L ' + fmtNum(round1(e.fat)) + ' · G ' + fmtNum(round1(e.carbs)) + '</span>' +
-            '</span>' +
-            '<span class="food-kcal">' + round(e.kcal) + '<small> kcal</small></span>' +
-          '</button>' +
-          '<button type="button" class="food-del" data-id="' + id + '" aria-label="Supprimer ' + escapeHtml(e.name) + '">×</button>' +
-        '</li>';
-    }
-    listEl.innerHTML = html;
-
-    var openButtons = listEl.querySelectorAll(".food-open");
-    for (var k = 0; k < openButtons.length; k++) {
-      openButtons[k].addEventListener("click", function (ev) {
-        onOpen(ev.currentTarget.getAttribute("data-id"));
-      });
-    }
-    var delButtons = listEl.querySelectorAll(".food-del");
-    for (var j = 0; j < delButtons.length; j++) {
-      delButtons[j].addEventListener("click", function (ev) {
-        onDelete(ev.currentTarget.getAttribute("data-id"));
-      });
-    }
-  }
 
   /* ---------------------------------------------------------
      Modifier une entrée du journal (quantité ou valeurs)
@@ -3665,6 +3813,9 @@
     entryEdit.portion = e.portionGrams ? { label: e.portionLabel, grams: e.portionGrams } : (food && food.portion ? food.portion : null);
 
     $("entryName").value = e.name;
+    $("entryMeal").innerHTML = (e.meal ? "" : '<option value="">Non classé</option>') +
+      MEALS.map(function (m) { return '<option value="' + m.id + '">' + m.label + '</option>'; }).join("");
+    $("entryMeal").value = e.meal || "";
     $("entryError").hidden = true;
     $("entryQtyBlock").hidden = !entryEdit.per100;
     $("entryMacroBlock").hidden = !!entryEdit.per100;
@@ -3689,11 +3840,13 @@
 
     $("entrySheet").hidden = false;
     document.body.classList.add("no-scroll");
+    pushBack(closeEntryEditor);
   }
 
   function closeEntryEditor() {
     $("entrySheet").hidden = true;
     document.body.classList.remove("no-scroll");
+    popBack(closeEntryEditor);
   }
 
   function onEntryUnitChange() {
@@ -3713,12 +3866,14 @@
     if (!name) { err.textContent = "Le nom ne peut pas être vide."; err.hidden = false; return; }
 
     var key = entryEdit.dateKey, id = entryEdit.id;
+    var mealValue = $("entryMeal").value;
     var updated;
     if (entryEdit.per100) {
       var grams = entryGramsFromInput();
       if (isNaN(grams)) { err.textContent = "Quantité invalide (ex : 150 ou 1,5)."; err.hidden = false; return; }
       var m = macrosFor(entryEdit.per100, grams);
       updated = { name: name, kcal: m.kcal, protein: m.protein, fat: m.fat, carbs: m.carbs, grams: round1(grams), per100: entryEdit.per100 };
+      if (m.fiber !== undefined) updated.fiber = m.fiber;
       if (entryPortionMode()) {
         updated.portionLabel = entryEdit.portion.label;
         updated.portionQty = round1(parseNum($("entryQty").value));
@@ -3748,6 +3903,9 @@
         if (old.photo) updated.photo = old.photo;
         if (old.foodId) updated.foodId = old.foodId;
         if (old.barcode) updated.barcode = old.barcode;
+        if (mealValue) updated.meal = mealValue;
+        if (updated.fiber === undefined && old.fiber !== undefined && !old.per100) updated.fiber = old.fiber;
+        if (old.cookedGrams && updated.grams === old.grams) updated.cookedGrams = old.cookedGrams;
         r.entries[i] = updated;
       }
       saveHistory(history);
@@ -3772,10 +3930,12 @@
     var profile = readJSON(STORAGE_PROFILE);
     if (!profile) {
       $("noProfile").hidden = false;
+      $("fabAdd").hidden = true;
       $("trackerContent").hidden = true;
       return;
     }
     $("noProfile").hidden = true;
+    $("fabAdd").hidden = activeTab !== "track";
     $("trackerContent").hidden = false;
 
     var key = currentDayKey();
@@ -3791,15 +3951,13 @@
     $("dayNext").disabled = isToday;
 
     var dayTargets = effectiveTargetsFor(view);
-    $("gaugesGrid").innerHTML = gaugesHtml(totals, dayTargets, false);
+    $("gaugesGrid").innerHTML = todayGaugesHtml(totals, dayTargets, dayFiber(view.entries));
+    $("dayTypeHint").textContent = view.dayType === "training" ? "Entraînement : +15 % de glucides." : (view.dayType === "rest" ? "Repos : −15 % de glucides." : "");
     renderSummary(view, totals, dayTargets, isToday);
     renderCreatine(view);
     if (isToday) pushNativeSummary(view, totals, dayTargets);
-    renderFoodListInto($("foodLog"), $("logEmpty"), view.entries, function (id) {
-      openEntryEditor(key, id);
-    }, function (id) {
-      withUndo([STORAGE_HISTORY], "Aliment supprimé", function () { removeFoodFromDay(key, id); }, refreshTracker);
-    });
+    renderMeals(key, view.entries);
+    renderReview(profile, isToday);
 
     var hasEntries = view.entries.length > 0;
     $("resetDay").hidden = !hasEntries;
@@ -3905,6 +4063,7 @@
     var list = $("suggestList");
     suggestState.items = [];
     list.innerHTML = "";
+    $("suggestWrap").hidden = true;
 
     var profile = readJSON(STORAGE_PROFILE);
     var info = profile ? rampInfo(profile, view.date) : null;
@@ -3923,7 +4082,7 @@
     if (left.protein <= 5 && Math.abs(left.kcal) <= targets.kcal * 0.1) {
       head.textContent = "Objectifs du jour atteints, bravo !";
     } else if (left.kcal < 0) {
-      head.textContent = "Calories dépassées de " + (-left.kcal) + " kcal" +
+      head.textContent = "Tu es " + (-left.kcal) + " kcal au-dessus de ta cible" +
         (left.protein > 5 ? ", mais il manque encore " + left.protein + " g de protéines." : ".");
     } else {
       head.textContent = "Il te reste " + left.kcal.toLocaleString("fr-FR") + " kcal" +
@@ -3931,9 +4090,8 @@
     }
 
     var sugg = buildSuggestions(left);
-    if (sugg.length) {
-      notes.push(sugg[0].why === "protéines" ? "Pour tes protéines, de ta base :" : "Pour compléter tes calories :");
-    }
+    $("suggestWrap").hidden = !sugg.length;
+    if (sugg.length) $("suggestTitle").textContent = sugg[0].why === "protéines" ? "Idées pour tes protéines" : "Idées pour tes calories";
     detail.textContent = notes.join(" ");
     suggestState.items = sugg;
 
@@ -3965,9 +4123,11 @@
     var entry = {
       name: f.name, kcal: s.m.kcal, protein: s.m.protein, fat: s.m.fat, carbs: s.m.carbs,
       grams: s.q.grams,
-      per100: { kcal: f.kcal, protein: f.protein, fat: f.fat, carbs: f.carbs },
-      foodId: f.id
+      per100: per100Of(f),
+      foodId: f.id,
+      meal: defaultMeal()
     };
+    if (s.m.fiber !== undefined) entry.fiber = s.m.fiber;
     if (s.q.portionQty) {
       entry.portionLabel = f.portion.label;
       entry.portionQty = s.q.portionQty;
@@ -3998,7 +4158,7 @@
     var btn = $("creatineBtn");
     btn.textContent = view.creatine ? "Prise ✓" : "Je l'ai prise";
     btn.className = view.creatine ? "btn-ghost creatine-btn creatine-done" : "btn-primary creatine-btn";
-    $("creatineWeek").textContent = count + " / 7 jours cette semaine · 3 à 5 g par jour";
+    $("creatineWeek").textContent = count + " / 7 jours · 3 à 5 g par jour";
   }
 
   function toggleCreatine() {
@@ -4088,7 +4248,7 @@
             '<span class="status-dot st-' + status + '"></span>' +
             '<span class="h-date">' + dayLabel(record.date) +
               '<span class="h-sub">' + record.entries.length + ' aliment' + (record.entries.length > 1 ? 's' : '') +
-                ' · P ' + round(totals.protein) + ' g' +
+                ' · P ' + round(totals.protein) + ' g' + (status === "progress" ? ' · en cours' : '') +
               '</span>' +
             '</span>' +
             '<span class="h-kcal">' + round(totals.kcal) + ' / ' + round(target.kcal) + ' kcal</span>' +
@@ -4150,7 +4310,8 @@
     var recordsWithData = [];
     var successCount = 0;
 
-    for (var i = 0; i < nDays; i++) {
+    // Aujourd'hui n'est pas fini : il ferait baisser les moyennes.
+    for (var i = 1; i <= nDays; i++) {
       var record = history[dateKeyFromDate(addDays(today, -i))];
       if (record && record.entries.length > 0) {
         recordsWithData.push(record);
@@ -4305,6 +4466,7 @@
       $("editFoodProtein").value = fmtNum(food.protein);
       $("editFoodFat").value = fmtNum(food.fat);
       $("editFoodCarbs").value = fmtNum(food.carbs);
+      $("editFoodFiber").value = typeof food.fiber === "number" ? fmtNum(food.fiber) : "";
       $("editFoodPortionLabel").value = food.portion ? food.portion.label : "";
       $("editFoodPortionGrams").value = food.portion ? fmtNum(food.portion.grams) : "";
     } else {
@@ -4333,6 +4495,8 @@
       carbs: round1(parseNum($("editFoodCarbs").value) || 0)
     };
     if (!data.name) return;
+    var fiber = parseNum($("editFoodFiber").value);
+    data.fiber = isNaN(fiber) || fiber < 0 || fiber > 100 ? null : round1(fiber);
 
     // Portion facultative : les deux champs, ou aucun.
     var pLabel = $("editFoodPortionLabel").value.trim();
@@ -4764,9 +4928,690 @@
 
     if (tabName === "foods" && activeTab !== "foods") closeFoodEditForm();
     activeTab = tabName;
+    $("fabAdd").hidden = true;
     hideToast();
     refreshActiveTab();
     window.scrollTo(0, 0);
+  }
+
+  /* ---------------------------------------------------------
+     Bouton « retour » du téléphone : ferme la fenêtre ouverte au lieu
+     de quitter l'appli.
+     --------------------------------------------------------- */
+
+  var backStack = [], ignorePop = 0;
+
+  function pushBack(closeFn) {
+    if (backStack.indexOf(closeFn) >= 0) return;
+    backStack.push(closeFn);
+    try { window.history.pushState({ nl: backStack.length }, ""); } catch (e) { /* noop */ }
+  }
+
+  function popBack(closeFn) {
+    var i = backStack.indexOf(closeFn);
+    if (i < 0) return; // déjà retirée : fermeture demandée par le bouton retour
+    backStack.splice(i, 1);
+    ignorePop++;
+    try { window.history.back(); } catch (e) { ignorePop--; }
+  }
+
+  function setupBack() {
+    try { window.history.scrollRestoration = "manual"; } catch (e) { /* noop */ }
+    window.addEventListener("popstate", function () {
+      if (ignorePop > 0) { ignorePop--; return; }
+      var fn = backStack.pop();
+      if (fn) fn();
+    });
+  }
+
+  function makeSheet(id) {
+    function close() {
+      $(id).hidden = true;
+      document.body.classList.remove("no-scroll");
+      popBack(close);
+    }
+    return {
+      open: function () {
+        $(id).hidden = false;
+        $(id).scrollTop = 0;
+        document.body.classList.add("no-scroll");
+        pushBack(close);
+      },
+      close: close
+    };
+  }
+
+  /* ---------------------------------------------------------
+     Repas de la journée
+     --------------------------------------------------------- */
+
+  var MEALS = [
+    { id: "b", label: "Petit-déj" },
+    { id: "l", label: "Midi" },
+    { id: "s", label: "Collation" },
+    { id: "d", label: "Soir" }
+  ];
+
+  function mealById(id) {
+    for (var i = 0; i < MEALS.length; i++) if (MEALS[i].id === id) return MEALS[i];
+    return null;
+  }
+
+  function defaultMeal() {
+    var d = new Date(), h = d.getHours() + d.getMinutes() / 60;
+    if (h < 4) return "d";
+    if (h < 10.5) return "b";
+    if (h < 15) return "l";
+    if (h < 18.5) return "s";
+    return "d";
+  }
+
+  var addState = { meal: "l" };
+  var addSheet = null, sleepSheet = null, bodySheet = null;
+
+  function refreshAddSheet() {
+    var r = getDayRecord(currentDayKey());
+    var t = sumEntries(r ? r.entries.filter(function (e) { return e.meal === addState.meal; }) : []);
+    $("addMealTotal").textContent = mealById(addState.meal).label + (currentDayKey() === todayKey() ? "" : " · " + dayLabel(currentDayKey())) +
+      " : " + (t.kcal ? round(t.kcal).toLocaleString("fr-FR") + " kcal · " + round(t.protein) + " g de protéines" : "rien pour l'instant");
+  }
+
+  function openAdd(meal) {
+    addState.meal = meal || defaultMeal();
+    $("meal-" + addState.meal).checked = true;
+    $("addModeDb").checked = true;
+    $("addModeDb").dispatchEvent(new Event("change"));
+    refreshAddSheet();
+    addSheet.open();
+  }
+
+  function foodRowHtml(e) {
+    var qty = entryQtyText(e);
+    var photo = safePhoto(e.photo);
+    var id = escapeHtml(e.id);
+    return '<li class="food-item">' +
+        '<button type="button" class="food-open" data-id="' + id + '" aria-label="Modifier ' + escapeHtml(e.name) + '">' +
+          (photo ? '<img class="food-thumb" src="' + photo + '" alt="">' : '') +
+          '<span class="food-name">' + escapeHtml(e.name) +
+            '<span class="food-macros">' + (qty ? escapeHtml(qty) + ' · ' : '') + 'P ' + fmtNum(round1(e.protein)) + ' · L ' + fmtNum(round1(e.fat)) + ' · G ' + fmtNum(round1(e.carbs)) + '</span>' +
+          '</span>' +
+          '<span class="food-kcal">' + round(e.kcal) + '<small> kcal</small></span>' +
+        '</button>' +
+        '<button type="button" class="food-del" data-id="' + id + '" aria-label="Supprimer ' + escapeHtml(e.name) + '">×</button>' +
+      '</li>';
+  }
+
+  function renderMeals(key, entries) {
+    var prev = loadHistory()[dateKeyFromDate(addDays(parseDateKey(key), -1))];
+    var prevEntries = prev ? prev.entries : [];
+    var html = "";
+    MEALS.forEach(function (m) {
+      var list = entries.filter(function (e) { return e.meal === m.id; });
+      var t = sumEntries(list);
+      var before = prevEntries.filter(function (e) { return e.meal === m.id; });
+      html += '<li class="meal-head"><span class="meal-name">' + m.label +
+          (list.length ? '<span class="meal-sub">' + round(t.kcal).toLocaleString("fr-FR") + ' kcal · ' + round(t.protein) + ' g prot.</span>' : '') + '</span>' +
+        (!list.length && before.length ? '<button type="button" class="chip-btn" data-again="' + m.id + '" aria-label="Reprendre le repas de la veille : ' + m.label + '">↺ Comme ' + (key === todayKey() ? "hier" : "la veille") + '</button>' : '') +
+        '<button type="button" class="round-btn" data-meal="' + m.id + '" aria-label="Ajouter au repas : ' + m.label + '">+</button></li>' +
+        list.map(foodRowHtml).join("");
+    });
+    var other = entries.filter(function (e) { return !mealById(e.meal); });
+    if (other.length) html += '<li class="meal-head"><span class="meal-name">Non classé</span></li>' + other.map(foodRowHtml).join("");
+
+    var el = $("foodLog");
+    el.innerHTML = html;
+    $("logEmpty").hidden = entries.length > 0;
+
+    function on(sel, attr, fn) {
+      var b = el.querySelectorAll(sel);
+      for (var i = 0; i < b.length; i++) b[i].addEventListener("click", function (ev) { fn(ev.currentTarget.getAttribute(attr)); });
+    }
+    on(".food-open", "data-id", function (id) { openEntryEditor(key, id); });
+    on(".food-del", "data-id", function (id) {
+      withUndo([STORAGE_HISTORY], "Aliment supprimé", function () { removeFoodFromDay(key, id); }, refreshTracker);
+    });
+    on("[data-meal]", "data-meal", openAdd);
+    on("[data-again]", "data-again", function (meal) {
+      var list = prevEntries.filter(function (e) { return e.meal === meal; });
+      withUndo([STORAGE_HISTORY], mealById(meal).label + " repris de la veille", function () {
+        if (!ensureDayRecord(key)) return;
+        list.forEach(function (e) { addFoodToDay(key, copyEntryFields(e)); });
+      }, refreshTracker);
+    });
+  }
+
+  // Accueil : un anneau pour les calories, des barres pour le reste.
+  function todayGaugesHtml(totals, targets, fiber) {
+    function status(value, target, unit, d) {
+      var pct = target > 0 ? value / target * 100 : 0;
+      if (d.overAbove !== null && pct > d.overAbove) return "+" + round(value - target) + " " + unit + " au-dessus";
+      if (pct >= d.okFrom) return "✓ atteint";
+      return "reste " + (round(target) - round(value)).toLocaleString("fr-FR") + " " + unit;
+    }
+    var k = GAUGE_DEFS[0];
+    var kp = targets.kcal > 0 ? Math.min(100, totals.kcal / targets.kcal * 100) : 0;
+    var html = '<div class="gauge tg-ring"><div class="gauge-ring" style="--pct:' + kp.toFixed(0) + ';--ring-color:' + k.color + '">' +
+      '<div class="gauge-ring-inner"></div><div class="gauge-text"><span class="gauge-value">' + round(totals.kcal).toLocaleString("fr-FR") + '</span>' +
+      '<span class="gauge-target">/ ' + round(targets.kcal).toLocaleString("fr-FR") + ' kcal</span></div></div></div><div class="tg-bars">';
+    for (var i = 1; i < GAUGE_DEFS.length; i++) {
+      var d = GAUGE_DEFS[i];
+      html += bar(d.label, round(totals[d.key]) + " / " + round(targets[d.key]) + " g", status(totals[d.key], targets[d.key], "g", d), totals[d.key] / (targets[d.key] || 1), d.color);
+    }
+    html += bar("Fibres", (fiber.unknown ? "≥ " : "") + fiber.grams + " / " + FIBER_TARGET + " g",
+      fiber.grams >= FIBER_TARGET ? "✓ atteint" : (fiber.unknown ? fiber.unknown + " aliment" + (fiber.unknown > 1 ? "s" : "") + " sans valeur" : "reste " + (FIBER_TARGET - fiber.grams) + " g"),
+      fiber.grams / FIBER_TARGET, "var(--fiber)");
+    return html + '</div>';
+
+    function bar(label, value, st, ratio, color) {
+      return '<div class="tg-bar"><div class="tg-line"><span class="tg-label">' + label + '</span><span class="tg-value">' + value + '</span></div>' +
+        '<div class="tg-track"><i style="width:' + Math.max(0, Math.min(100, ratio * 100)).toFixed(0) + '%;background:' + color + '"></i></div>' +
+        '<span class="tg-status">' + st + '</span></div>';
+    }
+  }
+
+  /* ---------------------------------------------------------
+     Bilan de la semaine : compare ce que tu manges à l'évolution réelle
+     du poids et propose la nouvelle cible, à accepter d'un geste.
+     Changement limité à ±250 kcal par semaine.
+     --------------------------------------------------------- */
+
+  var REVIEW_MAX_STEP = 250;
+
+  function weeklyReview(profile) {
+    if (!profile || rampInfo(profile, todayKey())) return null;
+    if (profile.lastReview && daysBetween(profile.lastReview, todayKey()) < 7) return null;
+    var est = estimateRealTdee();
+    if (est.status !== "ok") return null;
+    var cur = computeTargets(profile);
+    var step = Math.max(-REVIEW_MAX_STEP, Math.min(REVIEW_MAX_STEP, est.tdee - cur.tdee));
+    var next = JSON.parse(JSON.stringify(profile));
+    next.tdeeOverride = Math.round((cur.tdee + step) / 10) * 10;
+    var t = computeTargets(next);
+    return { est: est, from: cur, to: t, tdee: next.tdeeOverride, delta: t.kcal - profile.targets.kcal };
+  }
+
+  function renderReview(profile, isToday) {
+    var r = isToday ? weeklyReview(profile) : null;
+    $("reviewCard").hidden = !r;
+    if (!r) return;
+    var small = Math.abs(r.delta) < 50;
+    var aim = r.from.weeklyPct / 100 * profile.weight;
+    $("reviewText").textContent = "Tu manges en moyenne " + r.est.avgIntake.toLocaleString("fr-FR") + " kcal par jour et ton poids évolue de " +
+      signed(r.est.weeklyChange) + " kg par semaine (visé : " + signed(round1(aim)) + " kg). " +
+      (small ? "Tes cibles sont bonnes, rien à changer." :
+        "Je propose " + r.to.kcal.toLocaleString("fr-FR") + " kcal au lieu de " + profile.targets.kcal.toLocaleString("fr-FR") + "." + (r.to.protein === profile.targets.protein ? " Les protéines ne changent pas." : ""));
+    $("reviewAccept").textContent = small ? "OK, je continue" : "Passer à " + r.to.kcal.toLocaleString("fr-FR") + " kcal";
+    $("reviewKeep").hidden = small;
+  }
+
+  function signed(n) { return (n > 0 ? "+" : "") + fmtNum(n); }
+
+  function answerReview(accept) {
+    var profile = readJSON(STORAGE_PROFILE);
+    var r = weeklyReview(profile);
+    if (!r) return;
+    var change = accept && Math.abs(r.delta) >= 50;
+    withUndo([STORAGE_PROFILE, STORAGE_HISTORY], change ? "Nouvelle cible : " + r.to.kcal.toLocaleString("fr-FR") + " kcal" : "Cibles gardées, prochain bilan dans 7 jours", function () {
+      profile.lastReview = todayKey();
+      if (change) { profile.tdeeOverride = r.tdee; applyProfile(profile); }
+      else writeJSON(STORAGE_PROFILE, profile);
+    }, refreshTracker);
+  }
+
+  /* ---------------------------------------------------------
+     Masse grasse
+     Aucune méthode à la maison n'est exacte : chaque mesure garde sa
+     méthode et sa marge, et l'estimation affichée est une moyenne qui
+     donne plus de poids aux méthodes les plus fiables.
+     - Mètre ruban : équation de l'US Navy (Hodgdon et Beckett, 1984).
+     - Pince à plis cutanés (adipomètre) : Jackson et Pollock, 3 plis,
+       puis densité → masse grasse par l'équation de Siri.
+     - Photo : comparaison à des repères décrits (l'appli ne devine rien
+       à partir de l'image).
+     - Balance à impédance ou DEXA : valeur recopiée.
+     --------------------------------------------------------- */
+
+  var STORAGE_BODYFAT = "nl_bodyfat_v1"; // [ { id, date, method, bf } ]
+  var BODY_METHODS = {
+    tape: { label: "Mètre ruban", margin: 4 },
+    skin: { label: "Pince", margin: 4 },
+    visual: { label: "Photo", margin: 5 },
+    scale: { label: "Balance", margin: 5 },
+    dexa: { label: "DEXA", margin: 2 }
+  };
+  var BODY_MAX_AGE_DAYS = 60;
+  var BF_LIMITS = { H: { min: 8, lean: 12, high: 20 }, F: { min: 16, lean: 20, high: 30 } };
+
+  var BF_LOOKS = {
+    H: [
+      [8, "6 à 9 %", "Abdos très marqués, veines sur le ventre, visage creusé"],
+      [12, "10 à 13 %", "Abdos bien visibles sans contracter, veines sur les bras"],
+      [16, "14 à 17 %", "Haut des abdos visible avec une bonne lumière, taille nette"],
+      [20, "18 à 22 %", "Abdos cachés, ventre plutôt plat, petites poignées d'amour"],
+      [25, "23 à 27 %", "Ventre arrondi, poignées d'amour, muscles peu dessinés"],
+      [31, "28 à 34 %", "Ventre qui dépasse, taille plus large que les hanches"],
+      [38, "35 % et plus", "Ventre très volumineux, plis sur le ventre et le dos"]
+    ],
+    F: [
+      [16, "14 à 17 %", "Abdos dessinés, veines visibles, très peu de formes"],
+      [20, "18 à 22 %", "Ventre ferme, abdos légèrement visibles, jambes dessinées"],
+      [25, "23 à 27 %", "Ventre plat, hanches et cuisses arrondies"],
+      [30, "28 à 32 %", "Ventre souple, hanches et cuisses pleines"],
+      [35, "33 à 37 %", "Ventre arrondi, formes marquées sur les hanches et les bras"],
+      [41, "38 % et plus", "Ventre volumineux, plis sur le ventre et le dos"]
+    ]
+  };
+
+  var BODY_FIELDS = {
+    tapeH: [["neck", "Tour de cou (cm)", "Sous la pomme d'Adam"], ["waist", "Tour de taille (cm)", "Au niveau du nombril"]],
+    tapeF: [["neck", "Tour de cou (cm)", "Sous le larynx"], ["waist", "Tour de taille (cm)", "À l'endroit le plus fin"], ["hips", "Tour de hanches (cm)", "À l'endroit le plus large"]],
+    skinH: [["s1", "Poitrine (mm)", "Pli en diagonale, entre l'aisselle et le mamelon"], ["s2", "Ventre (mm)", "Pli vertical, 2 cm à droite du nombril"], ["s3", "Cuisse (mm)", "Pli vertical, au milieu de l'avant de la cuisse"]],
+    skinF: [["s1", "Triceps (mm)", "Pli vertical, au milieu de l'arrière du bras"], ["s2", "Hanche (mm)", "Pli en diagonale, juste au-dessus de l'os de la hanche"], ["s3", "Cuisse (mm)", "Pli vertical, au milieu de l'avant de la cuisse"]]
+  };
+
+  function log10(x) { return Math.log(x) / Math.LN10; }
+
+  function tapeBodyFat(sex, height, neck, waist, hips) {
+    var girth = sex === "H" ? waist - neck : waist + hips - neck;
+    if (!(girth > 0)) return NaN;
+    return sex === "H" ?
+      495 / (1.0324 - 0.19077 * log10(girth) + 0.15456 * log10(height)) - 450 :
+      495 / (1.29579 - 0.35004 * log10(girth) + 0.221 * log10(height)) - 450;
+  }
+
+  function skinBodyFat(sex, age, sum) {
+    var density = sex === "H" ?
+      1.10938 - 0.0008267 * sum + 0.0000016 * sum * sum - 0.0002574 * age :
+      1.0994921 - 0.0009929 * sum + 0.0000023 * sum * sum - 0.0001392 * age;
+    return 495 / density - 450;
+  }
+
+  function loadBodyFat() {
+    var a = readJSON(STORAGE_BODYFAT) || [];
+    a.sort(function (x, y) { return x.date < y.date ? -1 : (x.date > y.date ? 1 : 0); });
+    return a;
+  }
+
+  // Dernière mesure de chaque méthode, sur les 60 jours avant la plus récente.
+  function bodyFatEstimate() {
+    var all = loadBodyFat();
+    if (!all.length) return null;
+    var lastDate = all[all.length - 1].date;
+    var latest = {};
+    all.forEach(function (m) { if (daysBetween(m.date, lastDate) <= BODY_MAX_AGE_DAYS) latest[m.method] = m; });
+    var sum = 0, w = 0, best = 99, used = [];
+    Object.keys(latest).forEach(function (k) {
+      var margin = BODY_METHODS[k].margin, weight = 1 / (margin * margin);
+      sum += latest[k].bf * weight; w += weight; best = Math.min(best, margin); used.push(k === "dexa" ? "DEXA" : BODY_METHODS[k].label.toLowerCase());
+    });
+    // Croiser deux méthodes aide un peu, sans faire de miracle.
+    return { bf: round1(sum / w), margin: used.length > 1 ? Math.max(2, best - 1) : best, date: lastDate, methods: used,
+      old: daysBetween(lastDate, todayKey()) > BODY_MAX_AGE_DAYS };
+  }
+
+  // Masse grasse utilisée dans les cibles, ou null.
+  function profileBodyFat(profile) {
+    if (profile.useBf === false) return null;
+    var bf = cleanNum(profile.bodyFat, 3, 60);
+    return bf === null ? null : bf / 100;
+  }
+
+  // Recopie l'estimation dans le profil et recalcule les cibles.
+  function syncBodyFatToProfile() {
+    var profile = readJSON(STORAGE_PROFILE);
+    if (!profile) return null;
+    var before = profile.targets;
+    var est = bodyFatEstimate();
+    if (est) profile.bodyFat = est.bf; else delete profile.bodyFat;
+    return { before: before, after: applyProfile(profile) };
+  }
+
+  var bodyState = { method: "tape" };
+
+  function renderBodyForm() {
+    var profile = readJSON(STORAGE_PROFILE);
+    if (!profile) return;
+    var m = bodyState.method, sex = profile.sex, html = "", intro;
+    $("bodyError").hidden = true;
+
+    if (m === "tape" || m === "skin") {
+      intro = m === "tape" ? "Avec un mètre de couture, debout, détendu, sans rentrer le ventre. Le mètre touche la peau sans serrer." :
+        "Avec une pince à plis cutanés (adipomètre). Pince la peau et la graisse, pas le muscle, toujours du côté droit. Mesure chaque pli 2 ou 3 fois et note la moyenne.";
+      var last = {};
+      loadMeasurements().forEach(function (r) { ["neck", "waist", "hips"].forEach(function (k) { if (r[k] !== undefined) last[k] = r[k]; }); });
+      html = BODY_FIELDS[m + sex].map(function (f) {
+        return '<div class="field field-wide"><label for="bf-' + f[0] + '">' + f[1] + '</label>' +
+          '<input type="text" id="bf-' + f[0] + '" inputmode="decimal" autocomplete="off" value="' + (last[f[0]] !== undefined ? fmtNum(last[f[0]]) : "") + '">' +
+          '<span class="field-help">' + f[2] + '</span></div>';
+      }).join("");
+    } else if (m === "visual") {
+      intro = "Prends une photo de face, torse nu ou en brassière, le matin et sans contracter, puis choisis la description la plus proche. C'est toi qui compares : l'appli ne calcule rien à partir de l'image.";
+      html = '<div class="field-wide look-list" role="radiogroup" aria-label="Ce que je vois">' + BF_LOOKS[sex].map(function (l, i) {
+        return '<label class="look"><input type="radio" name="bfLook" value="' + l[0] + '"><span><b>' + l[1] + '</b>' + l[2] + '</span></label>';
+      }).join("") + '</div>';
+    } else {
+      intro = "Recopie la valeur affichée. Une balance varie beaucoup avec l'eau : mesure-toi toujours le matin à jeun. Un examen DEXA est bien plus précis.";
+      html = '<div class="field"><label for="bf-device">Appareil</label><select id="bf-device"><option value="scale">Balance</option><option value="dexa">Examen DEXA</option></select></div>' +
+        '<div class="field"><label for="bf-value">Masse grasse (%)</label><input type="text" id="bf-value" inputmode="decimal" autocomplete="off"></div>';
+    }
+    $("bodyIntro").textContent = intro;
+    $("bodyFields").innerHTML = html;
+    updateBodyPreview();
+  }
+
+  // { method, bf, meas } ou { error }
+  function readBodyForm() {
+    var profile = readJSON(STORAGE_PROFILE), m = bodyState.method, bf = NaN, method = m, meas = null;
+    function val(k) { var el = $("bf-" + k); return el ? parseNum(el.value) : NaN; }
+    if (m === "tape") {
+      meas = { neck: val("neck"), waist: val("waist") };
+      if (profile.sex === "F") meas.hips = val("hips");
+      for (var k in meas) if (isNaN(meas[k])) return { error: "Remplis toutes les mesures." };
+      if (meas.neck < 20 || meas.neck > 70 || meas.waist < 40 || meas.waist > 200 || (meas.hips !== undefined && (meas.hips < 50 || meas.hips > 200))) return { error: "Une mesure semble fausse : vérifie qu'elles sont en centimètres." };
+      bf = tapeBodyFat(profile.sex, profile.height, meas.neck, meas.waist, meas.hips);
+    } else if (m === "skin") {
+      var a = [val("s1"), val("s2"), val("s3")];
+      for (var i = 0; i < 3; i++) {
+        if (isNaN(a[i])) return { error: "Remplis les trois plis." };
+        if (a[i] < 2 || a[i] > 80) return { error: "Un pli semble faux : il se note en millimètres (entre 2 et 80)." };
+      }
+      bf = skinBodyFat(profile.sex, profile.age, a[0] + a[1] + a[2]);
+    } else if (m === "visual") {
+      var c = document.querySelector('input[name="bfLook"]:checked');
+      if (!c) return { error: "Choisis une description." };
+      bf = parseNum(c.value);
+    } else {
+      method = $("bf-device").value === "dexa" ? "dexa" : "scale";
+      bf = val("value");
+      if (isNaN(bf)) return { error: "Note le pourcentage affiché." };
+    }
+    if (isNaN(bf) || bf < 3 || bf > 60) return { error: "Le résultat n'est pas réaliste : vérifie tes mesures." };
+    return { method: method, bf: round1(bf), meas: meas };
+  }
+
+  function updateBodyPreview() {
+    var r = readBodyForm();
+    $("bodyPreview").textContent = r.error ? "" : "≈ " + fmtNum(r.bf) + " % (± " + BODY_METHODS[r.method].margin + " points)";
+  }
+
+  function handleBodySubmit(e) {
+    e.preventDefault();
+    var r = readBodyForm();
+    $("bodyError").hidden = !r.error;
+    if (r.error) { $("bodyError").textContent = r.error; return; }
+    var all = loadBodyFat().filter(function (m) { return !(m.date === todayKey() && m.method === r.method); });
+    all.push({ id: genId("bf"), date: todayKey(), method: r.method, bf: r.bf });
+    if (!writeJSON(STORAGE_BODYFAT, all)) return;
+    if (r.meas) upsertMeasurement(todayKey(), r.meas);
+    var t = syncBodyFatToProfile();
+    bodySheet.close();
+    refreshWeightPanel();
+    var moved = t && t.before && t.before.kcal !== t.after.kcal;
+    showToast("Mesure enregistrée" + (moved ? " · cible : " + t.before.kcal.toLocaleString("fr-FR") + " → " + t.after.kcal.toLocaleString("fr-FR") + " kcal" : ""));
+  }
+
+  function renderBodyCard() {
+    var profile = readJSON(STORAGE_PROFILE);
+    var est = bodyFatEstimate();
+    $("openBody").disabled = !profile;
+    $("openBody").textContent = est ? "Nouvelle mesure" : "Mesurer ma masse grasse";
+    $("bodyUseRow").hidden = !est || !profile;
+    $("bodyHistWrap").hidden = !est;
+    $("bodyDate").hidden = !est;
+    $("planCard").hidden = !est || !profile;
+    if (!est || !profile) {
+      $("bodySummary").innerHTML = '<p class="tdee-text">' + (profile ?
+        "Mètre ruban, pince à plis cutanés, photo ou balance : une estimation rend tes cibles plus justes et permet de planifier ta sèche ou ta prise de masse." :
+        "Configure d'abord ton profil.") + '</p>';
+      return;
+    }
+    var weight = recentAverageWeight(loadWeights()) || profile.weight;
+    var fat = weight * est.bf / 100, lean = weight - fat, h = profile.height / 100;
+    $("bodyDate").textContent = est.date === todayKey() ? "Aujourd'hui" : formatDateShort(est.date);
+    $("bodyUse").checked = profile.useBf !== false;
+
+    // Évolution : uniquement entre deux mesures de la même méthode.
+    var all = loadBodyFat(), trend = "", lastM = all[all.length - 1];
+    var same = all.filter(function (m) { return m.method === lastM.method; });
+    if (same.length > 1) {
+      var ref = same[0];
+      same.forEach(function (m) { if (daysBetween(m.date, lastM.date) >= 21) ref = m; });
+      var delta = round1(lastM.bf - ref.bf);
+      trend = " Évolution (" + BODY_METHODS[lastM.method].label.toLowerCase() + ") : " + signed(delta) + " point" + (Math.abs(delta) >= 2 ? "s" : "") + " depuis le " + formatDateShort(ref.date) + ".";
+    }
+    $("bodySummary").innerHTML =
+      '<p class="body-big">≈ ' + fmtNum(round(est.bf)) + '\u00a0% <small>entre ' + Math.max(3, round(est.bf - est.margin)) + ' et ' + round(est.bf + est.margin) + '\u00a0%</small></p>' +
+      '<div class="weight-stats-grid">' +
+        cell("Muscle, os, eau", fmtNum(round1(lean)) + " kg") + cell("Graisse", fmtNum(round1(fat)) + " kg") + cell("FFMI", fmtNum(round1(lean / (h * h)))) +
+      '</div>' +
+      '<p class="kcal-source">D\'après : ' + est.methods.join(", ") + "." + trend +
+        (est.old ? " Mesure ancienne : refais-en une." : "") + '</p>';
+    function cell(l, v) { return '<div class="weight-stat-cell"><span class="ws-label">' + l + '</span><span class="ws-value">' + v + '</span></div>'; }
+
+    $("bodyList").innerHTML = all.slice().reverse().slice(0, 30).map(function (m) {
+      return '<li class="weight-row"><span class="wr-date">' + formatDateShort(m.date) + ' · ' + BODY_METHODS[m.method].label + '</span><span class="wr-value">' + fmtNum(m.bf) + ' %</span>' +
+        '<button type="button" class="wr-del" data-id="' + escapeHtml(m.id) + '" aria-label="Supprimer cette mesure">×</button></li>';
+    }).join("");
+    var del = $("bodyList").querySelectorAll(".wr-del");
+    for (var i = 0; i < del.length; i++) {
+      del[i].addEventListener("click", function (ev) {
+        var id = ev.currentTarget.getAttribute("data-id");
+        withUndo([STORAGE_BODYFAT, STORAGE_PROFILE, STORAGE_HISTORY], "Mesure supprimée", function () {
+          writeJSON(STORAGE_BODYFAT, loadBodyFat().filter(function (m) { return m.id !== id; }));
+          syncBodyFatToProfile();
+        }, refreshWeightPanel);
+      });
+    }
+    renderPlan(profile, weight, est);
+  }
+
+  /* ----- Plan : où aller, combien de kilos, combien de temps ----- */
+
+  function renderPlan(profile, weight, est) {
+    var lim = BF_LIMITS[profile.sex], obj = profile.objective, bf = est.bf;
+    var minor = profile.age < 18;
+    var advice, next = null;
+    if (minor) {
+      advice = "Avant 18 ans, ton corps est encore en croissance : pas de sèche planifiée ici. Parles-en avec un médecin si ton poids te préoccupe.";
+    } else if (bf >= lim.high) {
+      advice = "Autour de " + round(bf) + " %, une sèche (ou une recomposition si tu débutes) est le plus logique avant une prise de masse.";
+      if (obj === "prise" || obj === "maintien") next = "seche";
+    } else if (bf <= lim.lean) {
+      advice = "Autour de " + round(bf) + " %, tu es déjà sec : c'est le bon moment pour une prise de masse.";
+      if (obj === "seche" || obj === "maintien") next = "prise";
+    } else {
+      advice = "Autour de " + round(bf) + " %, les deux sont possibles : sèche si tu veux être plus dessiné, prise de masse si tu veux plus de muscle.";
+    }
+    if (!minor && obj === "seche" && bf <= lim.min) advice = "Tu es déjà très bas en masse grasse. Descendre plus fait perdre du muscle et fatigue : repasse au maintien ou en prise de masse.";
+    $("planAdvice").textContent = advice + " Ton objectif actuel : " + OBJECTIVE_CONFIG[obj].label.toLowerCase() + ".";
+
+    $("planSwitch").hidden = !next;
+    if (next) {
+      $("planSwitch").textContent = "Passer en " + OBJECTIVE_CONFIG[next].label.toLowerCase();
+      $("planSwitch").setAttribute("data-objective", next);
+    }
+
+    var active = !minor && (obj === "seche" || obj === "prise") && !(obj === "seche" && bf <= lim.min);
+    $("planFields").hidden = !active;
+    if (!active) return;
+    var cut = obj === "seche";
+    var goal = cleanNum(profile.goalBf, 3, 50);
+    if (goal === null || (cut ? goal >= bf : goal <= bf)) goal = cut ? Math.max(lim.min, Math.min(lim.lean + 1, round(bf) - 2)) : Math.max(lim.high - 2, round(bf) + 2);
+    $("planGoalLabel").textContent = cut ? "Masse grasse visée (%)" : "M'arrêter à (% de masse grasse)";
+    if (document.activeElement !== $("planGoal")) $("planGoal").value = fmtNum(goal);
+
+    var t = computeTargets(profile), rate = Math.abs(t.weeklyPct) / 100, g = goal / 100, fat = weight * bf / 100, html;
+    if (goal < lim.min) {
+      html = '<p class="note">En dessous de ' + lim.min + ' %, les risques dépassent l\'intérêt : choisis une valeur plus haute.</p>';
+    } else {
+      var endWeight, weeks;
+      if (cut) {
+        endWeight = (weight - fat) / (1 - g);            // muscle conservé
+        weeks = Math.log(weight / endWeight) / rate;     // perte en % du poids du moment
+      } else {
+        var gain = (g * weight - fat) / (0.5 - g);       // moitié muscle, moitié gras
+        endWeight = weight + gain;
+        weeks = Math.log(endWeight / weight) / rate;
+      }
+      weeks = Math.max(1, Math.ceil(weeks));
+      var end = addDays(new Date(), weeks * 7);
+      html = '<div class="weight-stats-grid">' +
+          cell(cut ? "À perdre" : "À prendre", fmtNum(round1(Math.abs(endWeight - weight))) + " kg") +
+          cell("Poids d'arrivée", fmtNum(round1(endWeight)) + " kg") +
+          cell("Durée", weeks + " sem.") + '</div>' +
+        '<p class="kcal-source">Vers ' + end.toLocaleDateString("fr-FR", { month: "long", year: "numeric" }) + ", à " + fmtNum(round1(rate * weight)) + " kg par semaine avec " +
+          t.kcal.toLocaleString("fr-FR") + " kcal et " + t.protein + " g de protéines par jour. " +
+          (cut ? "Calcul qui suppose que tu gardes ton muscle : continue la musculation." : "Calcul qui suppose moitié muscle, moitié gras : très variable d'une personne à l'autre.") +
+          (cut && weeks > 12 ? " C'est long : prévois une ou deux semaines au maintien toutes les 8 à 12 semaines." : "") + " La marge de mesure change aussi la durée.</p>";
+    }
+    $("planResult").innerHTML = html;
+    function cell(l, v) { return '<div class="weight-stat-cell"><span class="ws-label">' + l + '</span><span class="ws-value">' + v + '</span></div>'; }
+  }
+
+  function handlePlanGoal() {
+    var profile = readJSON(STORAGE_PROFILE), v = parseNum($("planGoal").value);
+    if (!profile || isNaN(v) || v < 3 || v > 50) return;
+    profile.goalBf = round1(v);
+    writeJSON(STORAGE_PROFILE, profile);
+    renderBodyCard();
+  }
+
+  function handlePlanSwitch() {
+    var profile = readJSON(STORAGE_PROFILE), next = $("planSwitch").getAttribute("data-objective");
+    if (!profile || !OBJECTIVE_CONFIG.hasOwnProperty(next)) return;
+    withUndo([STORAGE_PROFILE, STORAGE_HISTORY], "Objectif : " + OBJECTIVE_CONFIG[next].label.toLowerCase(), function () {
+      profile.objective = next;
+      delete profile.goalBf;
+      applyProfile(profile);
+    }, refreshWeightPanel);
+  }
+
+  /* ---------------------------------------------------------
+     Photos de suivi — dans IndexedDB (le localStorage est trop petit),
+     uniquement sur l'appareil.
+     --------------------------------------------------------- */
+
+  var PHOTO_VIEWS = { front: true, side: true, back: true };
+  var photoState = { left: null, right: null };
+
+  function photoDb(mode, work, done) {
+    if (!window.indexedDB) { done(null); return; }
+    var finished = false;
+    function end(v) { if (!finished) { finished = true; done(v); } }
+    try {
+      var open = window.indexedDB.open("naturalift", 1);
+      open.onupgradeneeded = function () { open.result.createObjectStore("photos", { keyPath: "id" }); };
+      open.onerror = function () { end(null); };
+      open.onsuccess = function () {
+        var db = open.result, tx = db.transaction("photos", mode), req;
+        try { req = work(tx.objectStore("photos")); } catch (e) { db.close(); end(null); return; }
+        tx.oncomplete = function () { db.close(); end(req && req.result !== undefined ? req.result : true); };
+        tx.onerror = tx.onabort = function () { db.close(); end(null); };
+      };
+    } catch (e) { end(null); }
+  }
+
+  function allPhotos(done) {
+    photoDb("readonly", function (st) { return st.getAll(); }, function (list) {
+      list = list instanceof Array ? list : [];
+      list.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : (a.id < b.id ? -1 : 1)); });
+      done(list);
+    });
+  }
+
+  function cleanBodyPhoto(p) {
+    if (!p || !DATE_RE.test(p.date) || !PHOTO_VIEWS.hasOwnProperty(p.view)) return null;
+    var data = safePhoto(p.data);
+    return data ? { id: p.id && ID_RE.test(p.id) ? p.id : genId("photo"), date: p.date, view: p.view, data: data } : null;
+  }
+
+  function currentPhotoView() { return document.querySelector('input[name="photoView"]:checked').value; }
+
+  function renderPhotos() {
+    var view = currentPhotoView();
+    allPhotos(function (list) {
+      if (view !== currentPhotoView()) return;
+      list = list.filter(function (p) { return p.view === view && safePhoto(p.data); });
+      var box = $("photoCompare");
+      if (!list.length) { box.innerHTML = '<p class="note">Aucune photo pour cette vue. La première servira de point de départ.</p>'; return; }
+      function pick(id, def) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return def; }
+      var left = pick(photoState.left, list[0]), right = pick(photoState.right, list[list.length - 1]);
+      function side(which, p) {
+        return '<div class="photo-side"><img src="' + safePhoto(p.data) + '" alt="Photo du ' + formatDateShort(p.date) + '">' +
+          '<select data-side="' + which + '" aria-label="Choisir la date">' + list.map(function (q) {
+            return '<option value="' + escapeHtml(q.id) + '"' + (q.id === p.id ? " selected" : "") + '>' + parseDateKey(q.date).toLocaleDateString("fr-FR") + '</option>';
+          }).join("") + '</select><button type="button" class="btn-ghost" data-del="' + escapeHtml(p.id) + '">Supprimer</button></div>';
+      }
+      box.innerHTML = list.length === 1 ? side("right", right) : side("left", left) + side("right", right);
+      var sel = box.querySelectorAll("select");
+      for (var i = 0; i < sel.length; i++) sel[i].addEventListener("change", function (ev) {
+        photoState[ev.currentTarget.getAttribute("data-side")] = ev.currentTarget.value;
+        renderPhotos();
+      });
+      var del = box.querySelectorAll("[data-del]");
+      for (var j = 0; j < del.length; j++) del[j].addEventListener("click", function (ev) {
+        var id = ev.currentTarget.getAttribute("data-del");
+        uiConfirm("Supprimer cette photo ? Elle ne pourra pas être récupérée.", "Supprimer", function () {
+          photoDb("readwrite", function (st) { return st.delete(id); }, renderPhotos);
+        }, true);
+      });
+    });
+  }
+
+  function handleBodyPhoto(e) {
+    var file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    readAndCompressImage(file, 900, 0.75, function (data) {
+      var p = cleanBodyPhoto({ date: todayKey(), view: currentPhotoView(), data: data });
+      if (!p) { uiAlert("Cette photo n'a pas pu être lue."); return; }
+      photoDb("readwrite", function (st) { return st.put(p); }, function (ok) {
+        if (!ok) { uiAlert("La photo n'a pas pu être enregistrée (stockage plein ?)."); return; }
+        photoState.right = p.id;
+        renderPhotos();
+        showToast("Photo enregistrée sur ton téléphone");
+      });
+    });
+  }
+
+  function setupNewScreens() {
+    setupBack();
+    addSheet = makeSheet("addSheet");
+    sleepSheet = makeSheet("sleepSheet");
+    bodySheet = makeSheet("bodySheet");
+
+    $("addMeal").innerHTML = MEALS.map(function (m) {
+      return '<input type="radio" id="meal-' + m.id + '" name="addMeal" value="' + m.id + '"><label for="meal-' + m.id + '" class="seg-btn">' + m.label + '</label>';
+    }).join("");
+    $("addMeal").addEventListener("change", function (ev) { addState.meal = ev.target.value; refreshAddSheet(); });
+    $("fabAdd").addEventListener("click", function () { openAdd(null); });
+    $("addSheetClose").addEventListener("click", addSheet.close);
+    $("openSleep").addEventListener("click", function () { renderSleep(); sleepSheet.open(); });
+    $("sleepSheetClose").addEventListener("click", sleepSheet.close);
+    $("reviewAccept").addEventListener("click", function () { answerReview(true); });
+    $("reviewKeep").addEventListener("click", function () { answerReview(false); });
+
+    $("openBody").addEventListener("click", function () { renderBodyForm(); bodySheet.open(); });
+    $("bodySheetClose").addEventListener("click", bodySheet.close);
+    $("bodyMethods").addEventListener("change", function (ev) { bodyState.method = ev.target.value; renderBodyForm(); });
+    $("bodyFields").addEventListener("input", updateBodyPreview);
+    $("bodyFields").addEventListener("change", updateBodyPreview);
+    $("bodyForm").addEventListener("submit", handleBodySubmit);
+    $("bodyUse").addEventListener("change", function () {
+      var profile = readJSON(STORAGE_PROFILE);
+      if (!profile) return;
+      profile.useBf = $("bodyUse").checked;
+      var t = applyProfile(profile);
+      refreshWeightPanel();
+      showToast("Cible : " + t.kcal.toLocaleString("fr-FR") + " kcal · " + t.protein + " g de protéines");
+    });
+    $("planGoal").addEventListener("change", handlePlanGoal);
+    $("planSwitch").addEventListener("click", handlePlanSwitch);
+    $("bodyPhotoBtn").addEventListener("click", function () { $("bodyPhotoInput").click(); });
+    $("bodyPhotoInput").addEventListener("change", handleBodyPhoto);
+    ["pvFront", "pvSide", "pvBack"].forEach(function (id) {
+      $(id).addEventListener("change", function () { photoState.left = photoState.right = null; renderPhotos(); });
+    });
   }
 
   /* ---------------------------------------------------------
@@ -4777,6 +5622,8 @@
     migrateLegacyLog();
     loadFoods();
     seedDefaultPortions();
+    upgradeFoods();
+    setupNewScreens();
     setupDialog();
     setupToast();
 
@@ -4861,6 +5708,9 @@
       unitPortion: $("unitPortion"),
       unitGrams: $("unitGrams"),
       unitPortionLabel: $("unitPortionLabel"),
+      cookRow: $("cookRow"),
+      cookRaw: $("cookRaw"),
+      cookDone: $("cookDone"),
       totalPreview: $("foodTotalPreview"),
       dbSubmitBtn: $("dbAddSubmit"),
       manualFields: { name: $("foodName"), kcal: $("foodKcal"), protein: $("foodProtein"), fat: $("foodFat"), carbs: $("foodCarbs") },
@@ -4880,6 +5730,7 @@
         proteinInput: $("scanProtein"),
         fatInput: $("scanFat"),
         carbsInput: $("scanCarbs"),
+        fiberInput: $("scanFiber"),
         gramsInput: $("scanGrams"),
         portionBtn: $("scanPortionBtn"),
         saveToDbCheckbox: $("scanSaveToDb"),
@@ -4888,7 +5739,8 @@
         sourceChipEl: $("scanSourceChip")
       },
       getDateKey: function () { var r = ensureDayRecord(currentDayKey()); return r ? r.date : null; },
-      onAdded: refreshTracker
+      save: function (dateKey, entry) { entry.meal = addState.meal; return addFoodToDay(dateKey, entry); },
+      onAdded: function () { refreshTracker(); refreshAddSheet(); }
     });
 
     // Navigation entre les jours

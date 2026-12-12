@@ -49,14 +49,21 @@
           <button type="button" id="updateBtn" class="btn-primary">Télécharger la mise à jour</button>
         </div>
 
-        <div class="card summary-card" id="summaryCard">
-          <p id="summaryHeadline" class="summary-headline"></p>
-          <p id="summaryDetail" class="summary-detail"></p>
-          <ul id="suggestList" class="suggest-list"></ul>
+        <div id="reviewCard" class="card suggestion-card" hidden>
+          <div class="suggestion-header">
+            <h2 class="card-title-sm">Bilan de la semaine</h2>
+          </div>
+          <p id="reviewText" class="suggestion-text"></p>
+          <div class="review-actions">
+            <button type="button" id="reviewAccept" class="btn-primary"></button>
+            <button type="button" id="reviewKeep" class="btn-ghost">Garder mes cibles</button>
+          </div>
         </div>
 
         <div class="card gauges-card">
-          <div class="gauges-grid" id="gaugesGrid">
+          <p id="summaryHeadline" class="summary-headline"></p>
+          <p id="summaryDetail" class="summary-detail"></p>
+          <div class="today-gauges" id="gaugesGrid">
             <!-- injecté par app.js -->
           </div>
           <div class="daytype-row">
@@ -69,150 +76,12 @@
               <input type="radio" id="dayTypeTraining" name="dayType" value="training">
               <label for="dayTypeTraining" class="seg-btn">Entraînement</label>
             </div>
-            <p class="daytype-hint">Entraînement : +15&nbsp;% de glucides. Repos : −15&nbsp;%. Protéines et lipides ne bougent pas.</p>
+            <p id="dayTypeHint" class="daytype-hint"></p>
           </div>
-        </div>
-
-        <div class="card hydration-card">
-          <div class="hydration-header">
-            <h2 class="card-title-sm">Hydratation</h2>
-            <span id="hydrationValue" class="chip chip-muted"></span>
-          </div>
-          <div class="hydration-bar-wrap">
-            <div class="hydration-bar"><div id="hydrationBarFill" class="hydration-bar-fill"></div></div>
-          </div>
-          <div class="hydration-actions">
-            <button type="button" id="hydrationMinus" class="btn-ghost hydration-btn">− 250 ml</button>
-            <button type="button" id="hydrationPlus" class="btn-primary hydration-btn">+ 250 ml</button>
-          </div>
-        </div>
-
-        <div class="card creatine-card">
-          <div class="creatine-row">
-            <div class="creatine-info">
-              <h2 class="card-title-sm">Créatine</h2>
-              <span id="creatineWeek" class="creatine-week"></span>
-            </div>
-            <button type="button" id="creatineBtn" class="btn-ghost creatine-btn">Prise ✓</button>
-          </div>
-        </div>
-
-        <div id="favoritesCard" class="card favorites-card" hidden>
-          <h2 class="card-title-sm">Repas favoris</h2>
-          <ul id="favoritesList" class="favorites-list">
-            <!-- injecté par app.js -->
-          </ul>
-        </div>
-
-        <div class="card form-card">
-          <h2 class="card-title-sm card-title-gap">Ajouter un aliment</h2>
-          <div class="segmented mode-toggle mode-toggle-3" role="radiogroup" aria-label="Mode d'ajout">
-            <input type="radio" id="addModeDb" name="addMode" value="db" checked>
-            <label for="addModeDb" class="seg-btn">Rechercher</label>
-            <input type="radio" id="addModeScan" name="addMode" value="scan">
-            <label for="addModeScan" class="seg-btn">Scanner</label>
-            <input type="radio" id="addModeManual" name="addMode" value="manual">
-            <label for="addModeManual" class="seg-btn">Manuel</label>
-          </div>
-
-          <div id="frequentFoods" class="frequent-foods" hidden>
-            <span class="frequent-label">Fréquents :</span>
-            <div id="frequentFoodsList" class="frequent-chips"></div>
-          </div>
-
-          <form id="dbAddForm" class="db-add-form">
-            <div class="field field-wide autocomplete-wrap">
-              <label for="foodSearch">Rechercher un aliment</label>
-              <input type="search" id="foodSearch" placeholder="Ex : escalope de dinde, riz basmati, skyr…" autocomplete="off" autocapitalize="off" spellcheck="false">
-              <div id="foodSuggestions" class="autocomplete-list" hidden></div>
-            </div>
-            <p id="foodNoMatch" class="note" hidden>Choisis un aliment dans la liste, ou passe en saisie « Manuel ».</p>
-            <div id="foodPreview" class="food-preview" hidden>
-              <!-- injecté par app.js -->
-            </div>
-            <div id="unitRow" class="segmented unit-toggle" role="radiogroup" aria-label="Unité" hidden>
-              <input type="radio" id="unitPortion" name="addUnit" value="portion">
-              <label for="unitPortion" id="unitPortionLabel" class="seg-btn">Portion</label>
-              <input type="radio" id="unitGrams" name="addUnit" value="g" checked>
-              <label for="unitGrams" class="seg-btn">Grammes</label>
-            </div>
-            <div class="field">
-              <label for="foodGrams" id="foodGramsLabel">Quantité (g)</label>
-              <input type="text" id="foodGrams" value="100" inputmode="decimal" autocomplete="off">
-            </div>
-            <p id="foodTotalPreview" class="total-preview" hidden></p>
-            <button type="submit" class="btn-primary" id="dbAddSubmit" disabled>Ajouter au journal</button>
-          </form>
-
-          <div id="scanAddPanel" class="scan-add-panel" hidden>
-            <button type="button" id="openScannerBtn" class="btn-primary scan-open-btn">📷 Scanner un produit</button>
-            <p id="scanStatus" class="note" hidden></p>
-
-            <div id="scanNotFound" class="note scan-not-found" hidden>
-              <span id="scanNotFoundMsg"></span>
-              <button type="button" id="scanCreateFromScan" class="btn-primary">+ Ajouter ce produit à ma base</button>
-              <button type="button" id="scanUseManual" class="btn-secondary">Saisie manuelle simple (non sauvegardée)</button>
-            </div>
-
-            <form id="scanAddForm" class="scan-result food-preview" hidden>
-              <div class="scan-result-header">
-                <input type="text" id="scanProductName" class="scan-name-input" placeholder="Nom du produit">
-                <span id="scanSourceChip" class="chip chip-muted">Open Food Facts</span>
-              </div>
-              <p class="scan-name-hint">Code <span id="scanBarcodeLabel"></span> — nom et valeurs viennent d'une base communautaire : vérifie-les et corrige si besoin.</p>
-              <p id="scanIncomplete" class="note" hidden>Valeurs nutritionnelles incomplètes sur Open Food Facts — complète-les avant d'ajouter.</p>
-              <div class="scan-macro-grid">
-                <label class="scan-macro-field">Kcal /100g<input type="text" id="scanKcal" inputmode="decimal" autocomplete="off"></label>
-                <label class="scan-macro-field">Protéines /100g<input type="text" id="scanProtein" inputmode="decimal" autocomplete="off"></label>
-                <label class="scan-macro-field">Lipides /100g<input type="text" id="scanFat" inputmode="decimal" autocomplete="off"></label>
-                <label class="scan-macro-field">Glucides /100g<input type="text" id="scanCarbs" inputmode="decimal" autocomplete="off"></label>
-              </div>
-              <div class="field">
-                <label for="scanGrams">Quantité consommée (g)</label>
-                <input type="text" id="scanGrams" value="100" inputmode="decimal" autocomplete="off">
-              </div>
-              <button type="button" id="scanPortionBtn" class="chip-btn" hidden></button>
-              <label class="checkbox-row">
-                <input type="checkbox" id="scanSaveToDb" checked>
-                Enregistrer ce produit dans ma base (reconnu instantanément au prochain scan)
-              </label>
-              <button type="submit" class="btn-primary" id="scanAddSubmit">Ajouter au journal</button>
-            </form>
-          </div>
-
-          <form id="foodForm" class="manual-add-form" hidden>
-            <div class="field-grid field-grid-food">
-              <div class="field field-wide">
-                <label for="foodName">Nom</label>
-                <input type="text" id="foodName" placeholder="Ex : Repas au restaurant" required>
-              </div>
-              <div class="field">
-                <label for="foodKcal">Calories</label>
-                <input type="text" id="foodKcal" inputmode="decimal" autocomplete="off" required>
-              </div>
-              <div class="field">
-                <label for="foodProtein">Protéines (g)</label>
-                <input type="text" id="foodProtein" inputmode="decimal" autocomplete="off" placeholder="0">
-              </div>
-              <div class="field">
-                <label for="foodFat">Lipides (g)</label>
-                <input type="text" id="foodFat" inputmode="decimal" autocomplete="off" placeholder="0">
-              </div>
-              <div class="field">
-                <label for="foodCarbs">Glucides (g)</label>
-                <input type="text" id="foodCarbs" inputmode="decimal" autocomplete="off" placeholder="0">
-              </div>
-            </div>
-            <div class="photo-attach">
-              <input type="file" accept="image/*" capture="environment" id="foodPhotoInput" hidden>
-              <button type="button" id="foodPhotoBtn" class="btn-ghost photo-btn">📷 Ajouter une photo</button>
-              <div id="foodPhotoPreview" class="photo-preview" hidden>
-                <img id="foodPhotoImg" alt="Photo du repas">
-                <button type="button" id="foodPhotoRemove" class="photo-remove" aria-label="Retirer la photo">×</button>
-              </div>
-            </div>
-            <button type="submit" class="btn-primary">Ajouter au journal</button>
-          </form>
+          <details id="suggestWrap" class="suggest-wrap" hidden>
+            <summary id="suggestTitle"></summary>
+            <ul id="suggestList" class="suggest-list"></ul>
+          </details>
         </div>
 
         <div class="card log-card">
@@ -230,71 +99,30 @@
           <button type="button" id="saveAsFavorite" class="btn-secondary save-favorite-btn" hidden>☆ Enregistrer ce journal comme repas favori</button>
         </div>
 
-        <div class="card sleep-card" id="sleepCard">
-          <div class="sleep-header">
-            <h2 class="card-title-sm">Sommeil</h2>
-            <span id="sleepStatus" class="chip chip-muted"></span>
-          </div>
-
-          <div class="sleep-main">
-            <div class="sleep-cell">
-              <span class="sleep-cell-label">Réveil</span>
-              <span id="sleepWake" class="sleep-cell-value">—</span>
+        <div class="card daily-card">
+          <div class="daily-row">
+            <div class="daily-info">
+              <span class="daily-name">Eau</span>
+              <span id="hydrationValue" class="daily-sub"></span>
+              <div class="hydration-bar"><div id="hydrationBarFill" class="hydration-bar-fill"></div></div>
             </div>
-            <span class="sleep-arrow" aria-hidden="true">→</span>
-            <div class="sleep-cell sleep-cell-accent">
-              <span class="sleep-cell-label">Au lit à</span>
-              <span id="sleepBedtime" class="sleep-cell-value">—</span>
-            </div>
+            <button type="button" id="hydrationMinus" class="round-btn" aria-label="Retirer 250 ml">−</button>
+            <button type="button" id="hydrationPlus" class="round-btn round-btn-on" aria-label="Ajouter 250 ml">+</button>
           </div>
-          <p id="sleepNight" class="sleep-note" hidden></p>
-          <p id="sleepNote" class="sleep-note"></p>
-
-          <div class="field" id="sleepWakeField" hidden>
-            <label for="sleepWakeInput">Heure de réveil demain</label>
-            <input type="time" id="sleepWakeInput" value="07:00">
-          </div>
-
-          <div class="sleep-settings">
-            <div class="field">
-              <label for="sleepDuration">Sommeil voulu</label>
-              <select id="sleepDuration">
-                <option value="390">6 h 30</option>
-                <option value="420">7 h</option>
-                <option value="450" selected>7 h 30</option>
-                <option value="480">8 h</option>
-                <option value="510">8 h 30</option>
-                <option value="540">9 h</option>
-              </select>
+          <div class="daily-row">
+            <div class="daily-info">
+              <span class="daily-name">Créatine</span>
+              <span id="creatineWeek" class="daily-sub"></span>
             </div>
-            <div class="field">
-              <label for="sleepLatency">Pour t'endormir</label>
-              <select id="sleepLatency">
-                <option value="5">5 min</option>
-                <option value="10">10 min</option>
-                <option value="15" selected>15 min</option>
-                <option value="20">20 min</option>
-                <option value="30">30 min</option>
-                <option value="45">45 min</option>
-                <option value="60">1 h</option>
-              </select>
-            </div>
-            <div class="field field-wide" id="sleepAdvanceField" hidden>
-              <label for="sleepAdvance">Me prévenir</label>
-              <select id="sleepAdvance">
-                <option value="0">À l'heure du coucher</option>
-                <option value="15">15 min avant</option>
-                <option value="30" selected>30 min avant</option>
-                <option value="45">45 min avant</option>
-                <option value="60">1 h avant</option>
-              </select>
-            </div>
+            <button type="button" id="creatineBtn" class="btn-ghost creatine-btn">Prise ✓</button>
           </div>
-
-          <div class="sleep-actions" id="sleepAppActions" hidden>
-            <button type="button" id="sleepToggle" class="btn-primary">Activer le rappel</button>
-            <button type="button" id="sleepTest" class="btn-ghost">Tester la notification</button>
-          </div>
+          <button type="button" id="openSleep" class="daily-row daily-link">
+            <span class="daily-info">
+              <span class="daily-name">Sommeil</span>
+              <span id="sleepRowValue" class="daily-sub"></span>
+            </span>
+            <span class="daily-arrow" aria-hidden="true">›</span>
+          </button>
         </div>
 
       </div>
@@ -339,6 +167,7 @@
           <span class="legend-item"><i class="legend-dot legend-green"></i>Objectifs atteints</span>
           <span class="legend-item"><i class="legend-dot legend-amber"></i>Partiel</span>
           <span class="legend-item"><i class="legend-dot legend-red"></i>Hors cible</span>
+          <span class="legend-item"><i class="legend-dot legend-progress"></i>En cours</span>
         </div>
       </div>
 
@@ -352,7 +181,7 @@
             </div>
             <span id="weekRegularity" class="chip"></span>
           </div>
-          <p class="stats-hint">Moyenne par jour renseigné</p>
+          <p class="stats-hint">Moyenne par jour renseigné, sans compter aujourd'hui</p>
           <div class="gauges-grid" id="weekGauges">
             <!-- injecté par app.js -->
           </div>
@@ -369,7 +198,7 @@
             </div>
             <span id="monthRegularity" class="chip"></span>
           </div>
-          <p class="stats-hint">Moyenne par jour renseigné</p>
+          <p class="stats-hint">Moyenne par jour renseigné, sans compter aujourd'hui</p>
           <div class="gauges-grid" id="monthGauges">
             <!-- injecté par app.js -->
           </div>
@@ -445,15 +274,49 @@
           <button type="button" id="weightGoToCalc" class="btn-secondary">Voir mon objectif →</button>
         </div>
 
-        <div class="card list-card">
-          <div class="log-header">
-            <h2 class="card-title-sm">Historique des pesées</h2>
-          </div>
-          <ul id="weightList" class="weight-list">
-            <!-- injecté par app.js -->
-          </ul>
-        </div>
+      </div>
 
+      <div class="card body-card">
+        <div class="log-header">
+          <h2 class="card-title-sm">Masse grasse</h2>
+          <span id="bodyDate" class="chip chip-muted" hidden></span>
+        </div>
+        <div id="bodySummary"></div>
+        <button type="button" id="openBody" class="btn-primary">Mesurer ma masse grasse</button>
+        <label class="checkbox-row body-use" id="bodyUseRow" hidden>
+          <input type="checkbox" id="bodyUse" checked>
+          Utiliser cette estimation dans mes cibles (calories et protéines)
+        </label>
+        <details id="bodyHistWrap" class="fold" hidden>
+          <summary>Mes mesures</summary>
+          <ul id="bodyList" class="weight-list"></ul>
+        </details>
+      </div>
+
+      <div id="planCard" class="card plan-card" hidden>
+        <h2 class="card-title-sm">Mon plan</h2>
+        <p id="planAdvice" class="tdee-text"></p>
+        <div id="planFields">
+          <div class="field">
+            <label for="planGoal" id="planGoalLabel">Masse grasse visée (%)</label>
+            <input type="text" id="planGoal" inputmode="decimal" autocomplete="off">
+          </div>
+          <div id="planResult" class="plan-result"></div>
+        </div>
+        <button type="button" id="planSwitch" class="btn-secondary" hidden></button>
+      </div>
+
+      <div class="card photos-card">
+        <h2 class="card-title-sm">Photos de suivi</h2>
+        <p class="card-sub card-sub-sm">Même lumière, même distance, le matin. Elles restent sur ton téléphone et ne sont envoyées nulle part.</p>
+        <div class="segmented" role="radiogroup" aria-label="Vue">
+          <input type="radio" id="pvFront" name="photoView" value="front" checked><label for="pvFront" class="seg-btn">Face</label>
+          <input type="radio" id="pvSide" name="photoView" value="side"><label for="pvSide" class="seg-btn">Profil</label>
+          <input type="radio" id="pvBack" name="photoView" value="back"><label for="pvBack" class="seg-btn">Dos</label>
+        </div>
+        <div id="photoCompare" class="photo-compare"></div>
+        <input type="file" accept="image/*" id="bodyPhotoInput" hidden>
+        <button type="button" id="bodyPhotoBtn" class="btn-secondary">Ajouter une photo</button>
       </div>
 
       <div class="card measurements-card">
@@ -461,7 +324,7 @@
         <p class="card-sub card-sub-sm">Facultatif — utile pour suivre une recomposition corporelle même quand le poids bouge peu.</p>
         <form id="measurementsForm" class="field-grid">
           <div class="field">
-            <label for="measWaist">Taille (cm)</label>
+            <label for="measWaist">Tour de taille (cm)</label>
             <input type="text" id="measWaist" inputmode="decimal" autocomplete="off">
           </div>
           <div class="field">
@@ -480,6 +343,10 @@
             <label for="measThigh">Cuisse (cm)</label>
             <input type="text" id="measThigh" inputmode="decimal" autocomplete="off">
           </div>
+          <div class="field">
+            <label for="measNeck">Cou (cm)</label>
+            <input type="text" id="measNeck" inputmode="decimal" autocomplete="off">
+          </div>
           <button type="submit" class="btn-primary field-wide">Enregistrer les mensurations du jour</button>
         </form>
 
@@ -489,6 +356,13 @@
           <!-- injecté par app.js -->
         </ul>
         <p id="measurementsEmpty" class="note" hidden>Aucune mensuration enregistrée pour le moment.</p>
+      </div>
+
+      <div class="card" id="weightHistCard" hidden>
+        <details class="fold">
+          <summary>Historique des pesées</summary>
+          <ul id="weightList" class="weight-list"></ul>
+        </details>
       </div>
 
     </section>
@@ -558,6 +432,10 @@
             <label for="editFoodCarbs">Glucides /100g</label>
             <input type="text" id="editFoodCarbs" inputmode="decimal" autocomplete="off" required>
           </div>
+          <div class="field field-wide">
+            <label for="editFoodFiber">Fibres /100g (facultatif)</label>
+            <input type="text" id="editFoodFiber" inputmode="decimal" autocomplete="off">
+          </div>
           <div class="field">
             <label for="editFoodPortionLabel">Portion (facultatif)</label>
             <input type="text" id="editFoodPortionLabel" placeholder="Ex : œuf, pot, tranche" maxlength="30" autocomplete="off">
@@ -583,7 +461,7 @@
 
       <div class="card favorites-manage-card">
         <h2 class="card-title-sm">Repas favoris</h2>
-        <p class="card-sub card-sub-sm">Pour en créer un : remplis ton journal du jour, puis touche « Enregistrer ce journal comme repas favori ».</p>
+        <p class="card-sub card-sub-sm">Pour en créer un : remplis ton journal du jour, puis touche « Enregistrer ce journal comme repas favori ». Il apparaîtra ensuite sous le bouton +.</p>
         <ul id="favoritesManageList" class="foods-db-list">
           <!-- injecté par app.js -->
         </ul>
@@ -624,7 +502,7 @@
   </button>
   <button type="button" class="nav-item" data-tab="weight">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18l5-6 4 3 7-9"/><path d="M15 6h5v5"/></svg>
-    <span>Poids</span>
+    <span>Corps</span>
   </button>
   <button type="button" class="nav-item" data-tab="shop">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2.5l2.2 10.5a1.5 1.5 0 0 0 1.5 1.2h7.9a1.5 1.5 0 0 0 1.5-1.1L20.5 8H6.4"/><circle cx="10" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/></svg>
@@ -802,6 +680,240 @@
   </div>
 </div>
 
+<!-- ===================== AJOUTER UN ALIMENT ===================== -->
+<button type="button" id="fabAdd" class="fab" aria-label="Ajouter un aliment" hidden>+</button>
+
+<div id="addSheet" class="settings-overlay" hidden>
+  <div class="settings-box" role="dialog" aria-modal="true" aria-labelledby="addSheetTitle">
+    <div class="settings-header">
+      <span id="addSheetTitle">Ajouter un aliment</span>
+      <button type="button" id="addSheetClose" class="scanner-close" aria-label="Fermer">×</button>
+    </div>
+    <div id="addMeal" class="segmented meal-toggle" role="radiogroup" aria-label="Repas"></div>
+    <p id="addMealTotal" class="add-meal-total"></p>
+      <div class="segmented mode-toggle mode-toggle-3" role="radiogroup" aria-label="Mode d'ajout">
+        <input type="radio" id="addModeDb" name="addMode" value="db" checked>
+        <label for="addModeDb" class="seg-btn">Rechercher</label>
+        <input type="radio" id="addModeScan" name="addMode" value="scan">
+        <label for="addModeScan" class="seg-btn">Scanner</label>
+        <input type="radio" id="addModeManual" name="addMode" value="manual">
+        <label for="addModeManual" class="seg-btn">Manuel</label>
+      </div>
+
+      <div id="frequentFoods" class="frequent-foods" hidden>
+        <span class="frequent-label">Fréquents :</span>
+        <div id="frequentFoodsList" class="frequent-chips"></div>
+      </div>
+
+      <form id="dbAddForm" class="db-add-form">
+        <div class="field field-wide autocomplete-wrap">
+          <label for="foodSearch">Rechercher un aliment</label>
+          <input type="search" id="foodSearch" placeholder="Ex : escalope de dinde, riz basmati, skyr…" autocomplete="off" autocapitalize="off" spellcheck="false">
+          <div id="foodSuggestions" class="autocomplete-list" hidden></div>
+        </div>
+        <p id="foodNoMatch" class="note" hidden>Choisis un aliment dans la liste, ou passe en saisie « Manuel ».</p>
+        <div id="foodPreview" class="food-preview" hidden>
+          <!-- injecté par app.js -->
+        </div>
+        <div id="unitRow" class="segmented unit-toggle" role="radiogroup" aria-label="Unité" hidden>
+          <input type="radio" id="unitPortion" name="addUnit" value="portion">
+          <label for="unitPortion" id="unitPortionLabel" class="seg-btn">Portion</label>
+          <input type="radio" id="unitGrams" name="addUnit" value="g" checked>
+          <label for="unitGrams" class="seg-btn">Grammes</label>
+        </div>
+        <div id="cookRow" class="segmented unit-toggle" role="radiogroup" aria-label="Pesé cru ou cuit" hidden>
+          <input type="radio" id="cookRaw" name="addCook" value="raw" checked>
+          <label for="cookRaw" class="seg-btn">Pesé cru</label>
+          <input type="radio" id="cookDone" name="addCook" value="cooked">
+          <label for="cookDone" class="seg-btn">Pesé cuit</label>
+        </div>
+        <div class="field">
+          <label for="foodGrams" id="foodGramsLabel">Quantité (g)</label>
+          <input type="text" id="foodGrams" value="100" inputmode="decimal" autocomplete="off">
+        </div>
+        <p id="foodTotalPreview" class="total-preview" hidden></p>
+        <button type="submit" class="btn-primary" id="dbAddSubmit" disabled>Ajouter au journal</button>
+      </form>
+
+      <div id="scanAddPanel" class="scan-add-panel" hidden>
+        <button type="button" id="openScannerBtn" class="btn-primary scan-open-btn">📷 Scanner un produit</button>
+        <p id="scanStatus" class="note" hidden></p>
+
+        <div id="scanNotFound" class="note scan-not-found" hidden>
+          <span id="scanNotFoundMsg"></span>
+          <button type="button" id="scanCreateFromScan" class="btn-primary">+ Ajouter ce produit à ma base</button>
+          <button type="button" id="scanUseManual" class="btn-secondary">Saisie manuelle simple (non sauvegardée)</button>
+        </div>
+
+        <form id="scanAddForm" class="scan-result food-preview" hidden>
+          <div class="scan-result-header">
+            <input type="text" id="scanProductName" class="scan-name-input" placeholder="Nom du produit">
+            <span id="scanSourceChip" class="chip chip-muted">Open Food Facts</span>
+          </div>
+          <p class="scan-name-hint">Code <span id="scanBarcodeLabel"></span> — nom et valeurs viennent d'une base communautaire : vérifie-les et corrige si besoin.</p>
+          <p id="scanIncomplete" class="note" hidden>Valeurs nutritionnelles incomplètes sur Open Food Facts — complète-les avant d'ajouter.</p>
+          <div class="scan-macro-grid">
+            <label class="scan-macro-field">Kcal /100g<input type="text" id="scanKcal" inputmode="decimal" autocomplete="off"></label>
+            <label class="scan-macro-field">Protéines /100g<input type="text" id="scanProtein" inputmode="decimal" autocomplete="off"></label>
+            <label class="scan-macro-field">Lipides /100g<input type="text" id="scanFat" inputmode="decimal" autocomplete="off"></label>
+            <label class="scan-macro-field">Glucides /100g<input type="text" id="scanCarbs" inputmode="decimal" autocomplete="off"></label>
+            <label class="scan-macro-field">Fibres /100g<input type="text" id="scanFiber" inputmode="decimal" autocomplete="off" placeholder="?"></label>
+          </div>
+          <div class="field">
+            <label for="scanGrams">Quantité consommée (g)</label>
+            <input type="text" id="scanGrams" value="100" inputmode="decimal" autocomplete="off">
+          </div>
+          <button type="button" id="scanPortionBtn" class="chip-btn" hidden></button>
+          <label class="checkbox-row">
+            <input type="checkbox" id="scanSaveToDb" checked>
+            Enregistrer ce produit dans ma base (reconnu instantanément au prochain scan)
+          </label>
+          <button type="submit" class="btn-primary" id="scanAddSubmit">Ajouter au journal</button>
+        </form>
+      </div>
+
+      <form id="foodForm" class="manual-add-form" hidden>
+        <div class="field-grid field-grid-food">
+          <div class="field field-wide">
+            <label for="foodName">Nom</label>
+            <input type="text" id="foodName" placeholder="Ex : Repas au restaurant" required>
+          </div>
+          <div class="field">
+            <label for="foodKcal">Calories</label>
+            <input type="text" id="foodKcal" inputmode="decimal" autocomplete="off" required>
+          </div>
+          <div class="field">
+            <label for="foodProtein">Protéines (g)</label>
+            <input type="text" id="foodProtein" inputmode="decimal" autocomplete="off" placeholder="0">
+          </div>
+          <div class="field">
+            <label for="foodFat">Lipides (g)</label>
+            <input type="text" id="foodFat" inputmode="decimal" autocomplete="off" placeholder="0">
+          </div>
+          <div class="field">
+            <label for="foodCarbs">Glucides (g)</label>
+            <input type="text" id="foodCarbs" inputmode="decimal" autocomplete="off" placeholder="0">
+          </div>
+        </div>
+        <div class="photo-attach">
+          <input type="file" accept="image/*" capture="environment" id="foodPhotoInput" hidden>
+          <button type="button" id="foodPhotoBtn" class="btn-ghost photo-btn">📷 Ajouter une photo</button>
+          <div id="foodPhotoPreview" class="photo-preview" hidden>
+            <img id="foodPhotoImg" alt="Photo du repas">
+            <button type="button" id="foodPhotoRemove" class="photo-remove" aria-label="Retirer la photo">×</button>
+          </div>
+        </div>
+        <button type="submit" class="btn-primary">Ajouter au journal</button>
+      </form>
+
+    <div id="favoritesCard" class="card favorites-card" hidden>
+      <h2 class="card-title-sm">Repas favoris</h2>
+      <ul id="favoritesList" class="favorites-list">
+        <!-- injecté par app.js -->
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== SOMMEIL ===================== -->
+<div id="sleepSheet" class="settings-overlay" hidden>
+  <div class="settings-box" role="dialog" aria-modal="true" aria-label="Sommeil">
+    <div class="settings-header">
+      <span>Sommeil et coucher</span>
+      <button type="button" id="sleepSheetClose" class="scanner-close" aria-label="Fermer">×</button>
+    </div>
+    <div class="card sleep-card" id="sleepCard">
+      <div class="sleep-header">
+        <h2 class="card-title-sm">Sommeil</h2>
+        <span id="sleepStatus" class="chip chip-muted"></span>
+      </div>
+
+      <div class="sleep-main">
+        <div class="sleep-cell">
+          <span class="sleep-cell-label">Réveil</span>
+          <span id="sleepWake" class="sleep-cell-value">—</span>
+        </div>
+        <span class="sleep-arrow" aria-hidden="true">→</span>
+        <div class="sleep-cell sleep-cell-accent">
+          <span class="sleep-cell-label">Au lit à</span>
+          <span id="sleepBedtime" class="sleep-cell-value">—</span>
+        </div>
+      </div>
+      <p id="sleepNight" class="sleep-note" hidden></p>
+      <p id="sleepNote" class="sleep-note"></p>
+
+      <div class="field" id="sleepWakeField" hidden>
+        <label for="sleepWakeInput">Heure de réveil demain</label>
+        <input type="time" id="sleepWakeInput" value="07:00">
+      </div>
+
+      <div class="sleep-settings">
+        <div class="field">
+          <label for="sleepDuration">Sommeil voulu</label>
+          <select id="sleepDuration">
+            <option value="390">6 h 30</option>
+            <option value="420">7 h</option>
+            <option value="450" selected>7 h 30</option>
+            <option value="480">8 h</option>
+            <option value="510">8 h 30</option>
+            <option value="540">9 h</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="sleepLatency">Pour t'endormir</label>
+          <select id="sleepLatency">
+            <option value="5">5 min</option>
+            <option value="10">10 min</option>
+            <option value="15" selected>15 min</option>
+            <option value="20">20 min</option>
+            <option value="30">30 min</option>
+            <option value="45">45 min</option>
+            <option value="60">1 h</option>
+          </select>
+        </div>
+        <div class="field field-wide" id="sleepAdvanceField" hidden>
+          <label for="sleepAdvance">Me prévenir</label>
+          <select id="sleepAdvance">
+            <option value="0">À l'heure du coucher</option>
+            <option value="15">15 min avant</option>
+            <option value="30" selected>30 min avant</option>
+            <option value="45">45 min avant</option>
+            <option value="60">1 h avant</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="sleep-actions" id="sleepAppActions" hidden>
+        <button type="button" id="sleepToggle" class="btn-primary">Activer le rappel</button>
+        <button type="button" id="sleepTest" class="btn-ghost">Tester la notification</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== MESURER LA MASSE GRASSE ===================== -->
+<div id="bodySheet" class="settings-overlay" hidden>
+  <div class="settings-box" role="dialog" aria-modal="true" aria-labelledby="bodySheetTitle">
+    <div class="settings-header">
+      <span id="bodySheetTitle">Mesurer ma masse grasse</span>
+      <button type="button" id="bodySheetClose" class="scanner-close" aria-label="Fermer">×</button>
+    </div>
+    <div id="bodyMethods" class="segmented meal-toggle" role="radiogroup" aria-label="Méthode">
+      <input type="radio" id="bmTape" name="bodyMethod" value="tape" checked><label for="bmTape" class="seg-btn">Mètre</label>
+      <input type="radio" id="bmSkin" name="bodyMethod" value="skin"><label for="bmSkin" class="seg-btn">Pince</label>
+      <input type="radio" id="bmVisual" name="bodyMethod" value="visual"><label for="bmVisual" class="seg-btn">Photo</label>
+      <input type="radio" id="bmDevice" name="bodyMethod" value="device"><label for="bmDevice" class="seg-btn">Balance</label>
+    </div>
+    <form id="bodyForm" class="body-form">
+      <p id="bodyIntro" class="tdee-text"></p>
+      <div id="bodyFields" class="field-grid"></div>
+      <p id="bodyPreview" class="body-preview" aria-live="polite"></p>
+      <p id="bodyError" class="note note-error" hidden></p>
+      <button type="submit" class="btn-primary">Enregistrer la mesure</button>
+    </form>
+  </div>
+</div>
+
 <!-- ===================== SCANNER (overlay caméra partagé) ===================== -->
 <div id="scannerOverlay" class="scanner-overlay" hidden>
   <div class="scanner-box">
@@ -823,6 +935,11 @@
     <div class="field field-wide">
       <label for="entryName">Nom</label>
       <input type="text" id="entryName" maxlength="120" autocomplete="off" required>
+    </div>
+
+    <div class="field field-wide">
+      <label for="entryMeal">Repas</label>
+      <select id="entryMeal"></select>
     </div>
 
     <div id="entryQtyBlock">
