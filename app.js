@@ -2187,18 +2187,25 @@
 
   /* ---------------------------------------------------------
      Scanner caméra — overlay partagé.
+     Une seule caméra (haute définition), deux lecteurs possibles :
      1) Détecteur natif du navigateur (BarcodeDetector, présent sur
         Chrome Android) : rapide, et fonctionne hors-ligne.
-     2) Sinon, bibliothèque html5-qrcode, chargée seulement à ce
-        moment-là (inutile de la télécharger à chaque ouverture).
+     2) Sinon, bibliothèque html5-qrcode (ZXing), chargée seulement
+        à ce moment-là. On lui donne nos propres images : sa caméra
+        intégrée réduit l'image à ~260 px et lit mal les chiffres.
+     Un code n'est accepté que si sa clé de contrôle est juste ET s'il
+     est lu plusieurs fois à l'identique.
      --------------------------------------------------------- */
 
   // Hébergée dans le dépôt : aucun site externe, et disponible hors-ligne
   // une fois chargée une première fois.
   var SCANNER_LIB_URL = "./html5-qrcode.min.js";
-  var NATIVE_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"];
+  // Codes des produits alimentaires seulement. Pas de code_128 (lots,
+  // poids, cartons) ni d'upc_e (fausses lectures fréquentes).
+  var NATIVE_FORMATS = ["ean_13", "ean_8", "upc_a"];
+  var SCAN_HINT = "Cadre le code-barres dans la zone, bien à plat. S'il est flou, recule un peu le téléphone.";
 
-  var scannerState = { active: false, onResult: null, stream: null, timer: null, lib: null };
+  var scannerState = { active: false, onResult: null, stream: null, timer: null, helpTimer: null, votes: {} };
 
   function showScannerError(msg) {
     $("scannerHint").hidden = true;
@@ -2216,20 +2223,23 @@
     return "Impossible d'accéder à la caméra.";
   }
 
+  // Clé de contrôle EAN-13 / EAN-8 / UPC-A : le dernier chiffre se
+  // calcule à partir des autres, ce qui écarte les mauvaises lectures.
+  function isValidProductCode(code) {
+    if (!/^(\d{8}|\d{12}|\d{13})$/.test(code)) return false;
+    var sum = 0;
+    for (var i = code.length - 2, w = 3; i >= 0; i--, w = 4 - w) sum += Number(code.charAt(i)) * w;
+    return (10 - (sum % 10)) % 10 === Number(code.charAt(code.length - 1));
+  }
+
   function stopScannerCamera() {
     scannerState.active = false;
     if (scannerState.timer) { window.clearTimeout(scannerState.timer); scannerState.timer = null; }
+    if (scannerState.helpTimer) { window.clearTimeout(scannerState.helpTimer); scannerState.helpTimer = null; }
     if (scannerState.stream) {
       var tracks = scannerState.stream.getTracks();
       for (var i = 0; i < tracks.length; i++) tracks[i].stop();
       scannerState.stream = null;
-    }
-    if (scannerState.lib) {
-      var lib = scannerState.lib;
-      scannerState.lib = null;
-      lib.stop().then(function () {
-        try { lib.clear(); } catch (e) { /* noop */ }
-      }).catch(function () { /* déjà arrêté */ });
     }
   }
 
@@ -2247,21 +2257,67 @@
     if (cb) cb(code);
   }
 
-  function startNativeScanner(formats) {
-    var detector;
-    try { detector = new window.BarcodeDetector({ formats: formats }); } catch (e) { startLibScanner(); return; }
+  // Renvoie true quand le code est confirmé (2 lectures identiques,
+  // 3 pour les codes courts, plus faciles à confondre).
+  function voteForCode(raw) {
+    var code = String(raw || "").trim();
+    if (!isValidProductCode(code)) return false;
+    var key = "c" + code;
+    scannerState.votes[key] = (scannerState.votes[key] || 0) + 1;
+    if (scannerState.votes[key] < (code.length === 8 ? 3 : 2)) return false;
+    scannerFound(code);
+    return true;
+  }
 
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false })
+  // Copie dans le canvas la partie de l'image située dans le cadre (un
+  // peu élargie), à la définition réelle de la caméra, tournée de
+  // `angle` degrés.
+  function grabScanZone(video, frame, canvas, angle) {
+    var v = video.getBoundingClientRect(), f = frame.getBoundingClientRect();
+    if (!v.width || !video.videoWidth) return false;
+    var scale = Math.max(v.width / video.videoWidth, v.height / video.videoHeight); // object-fit: cover
+    var offX = (video.videoWidth - v.width / scale) / 2, offY = (video.videoHeight - v.height / scale) / 2;
+    var pad = v.width * 0.08;
+    var x0 = Math.max(0, f.left - v.left - pad), x1 = Math.min(v.width, f.right - v.left + pad);
+    var y0 = Math.max(0, f.top - v.top - pad), y1 = Math.min(v.height, f.bottom - v.top + pad);
+    var sw = (x1 - x0) / scale, sh = (y1 - y0) / scale;
+    var k = Math.min(1, 1280 / Math.max(sw, sh));
+    var dw = Math.round(sw * k), dh = Math.round(sh * k);
+    canvas.width = angle === 90 ? dh : dw;
+    canvas.height = angle === 90 ? dw : dh;
+    var ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate(angle * Math.PI / 180);
+    ctx.drawImage(video, offX + x0 / scale, offY + y0 / scale, sw, sh, -dw / 2, -dh / 2, dw, dh);
+    return true;
+  }
+
+  // decode(canvas) → Promise d'une liste de codes lus (vide si rien).
+  // angles : rotations essayées à tour de rôle (ZXing ne lit que les
+  // codes bien droits ; le détecteur natif se débrouille seul).
+  function startScannerCamera(decode, angles) {
+    navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: false
+    })
       .then(function (stream) {
-        if (!scannerState.active) {
-          var t = stream.getTracks();
-          for (var i = 0; i < t.length; i++) t[i].stop();
-          return;
-        }
+        var track = stream.getVideoTracks()[0];
+        if (!scannerState.active) { track.stop(); return; }
         scannerState.stream = stream;
+
+        // Mise au point automatique en continu, si l'appareil le permet.
+        try {
+          var caps = track.getCapabilities ? track.getCapabilities() : {};
+          if (caps.focusMode && caps.focusMode.indexOf("continuous") !== -1) {
+            track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(function () { /* noop */ });
+          }
+        } catch (e) { /* noop */ }
+
         var video = document.createElement("video");
         video.setAttribute("playsinline", "");
         video.muted = true;
+        video.style.height = "min(100vw, 55vh)";
+        video.style.objectFit = "cover";
         video.srcObject = stream;
         var frame = document.createElement("div");
         frame.className = "scanner-frame";
@@ -2272,19 +2328,38 @@
         var playing = video.play();
         if (playing && playing.catch) playing.catch(function () { /* noop */ });
 
+        var canvas = document.createElement("canvas");
+        var count = 0;
+
+        function next(delay) {
+          if (scannerState.active && scannerState.stream === stream) scannerState.timer = window.setTimeout(tick, delay);
+        }
         function tick() {
-          if (!scannerState.active) return;
-          if (video.readyState < 2) { scannerState.timer = window.setTimeout(tick, 150); return; }
-          detector.detect(video).then(function (codes) {
-            if (codes && codes.length > 0 && codes[0].rawValue) scannerFound(codes[0].rawValue);
-            else if (scannerState.active) scannerState.timer = window.setTimeout(tick, 150);
-          }).catch(function () {
-            if (scannerState.active) scannerState.timer = window.setTimeout(tick, 300);
-          });
+          if (!scannerState.active || scannerState.stream !== stream) return;
+          if (video.readyState < 2 || !grabScanZone(video, frame, canvas, angles[count++ % angles.length])) { next(150); return; }
+          decode(canvas).then(function (codes) {
+            if (!scannerState.active || scannerState.stream !== stream) return;
+            for (var i = 0; i < codes.length; i++) if (voteForCode(codes[i])) return;
+            next(40);
+          }).catch(function () { next(40); }); // rien de lisible sur cette image : normal
         }
         tick();
+
+        scannerState.helpTimer = window.setTimeout(function () {
+          $("scannerHint").textContent = "Toujours rien ? Aplatis l'emballage, évite les reflets et éloigne le téléphone à 15-20 cm.";
+        }, 10000);
       })
-      .catch(function (err) { showScannerError(cameraErrorMessage(err)); });
+      .catch(function (err) { if (scannerState.active) showScannerError(cameraErrorMessage(err)); });
+  }
+
+  function startNativeScanner(formats) {
+    var detector;
+    try { detector = new window.BarcodeDetector({ formats: formats }); } catch (e) { startLibScanner(); return; }
+    startScannerCamera(function (canvas) {
+      return detector.detect(canvas).then(function (found) {
+        return found.map(function (c) { return c.rawValue; });
+      });
+    }, [0]);
   }
 
   function loadScannerLib(onReady, onError) {
@@ -2303,30 +2378,28 @@
     $("scannerHint").textContent = "Chargement du scanner…";
     loadScannerLib(function () {
       if (!scannerState.active) return;
-      $("scannerHint").textContent = "Cadre le code-barres du produit dans la zone ci-dessus.";
-      if (typeof Html5Qrcode === "undefined") {
+      $("scannerHint").textContent = SCAN_HINT;
+      var reader;
+      try {
+        // Les formats se donnent ici, au constructeur : passés à start(),
+        // ils sont ignorés et tous les types de codes sont acceptés.
+        reader = new Html5Qrcode("scannerReader", {
+          verbose: false,
+          useBarCodeDetectorIfSupported: false,
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.UPC_A
+          ]
+        }).qrcode;
+      } catch (e) { reader = null; }
+      if (!reader || !reader.decodeAsync) {
         showScannerError("Scanner indisponible : la bibliothèque de lecture n'a pas pu être chargée.");
         return;
       }
-      var scanConfig = { fps: 10, qrbox: { width: 260, height: 160 } };
-      if (typeof Html5QrcodeSupportedFormats !== "undefined") {
-        scanConfig.formatsToSupport = [
-          Html5QrcodeSupportedFormats.EAN_13,
-          Html5QrcodeSupportedFormats.EAN_8,
-          Html5QrcodeSupportedFormats.UPC_A,
-          Html5QrcodeSupportedFormats.UPC_E,
-          Html5QrcodeSupportedFormats.CODE_128
-        ];
-      }
-      var lib = new Html5Qrcode("scannerReader");
-      scannerState.lib = lib;
-      lib.start({ facingMode: "environment" }, scanConfig, function (decodedText) {
-        scannerFound(decodedText);
-      }, function () { /* aucune détection sur cette frame : normal */ })
-        .catch(function (err) {
-          scannerState.lib = null;
-          showScannerError(cameraErrorMessage(err));
-        });
+      startScannerCamera(function (canvas) {
+        return reader.decodeAsync(canvas).then(function (r) { return r && r.text ? [r.text] : []; });
+      }, [0, 8, -8, 90, 0, 16, -16]);
     }, function () {
       showScannerError("Scanner indisponible : le module de lecture n'a pas pu être chargé. Vérifie ta connexion internet, ou passe en saisie « Manuel ».");
     });
@@ -2335,9 +2408,10 @@
   function openScanner(onBarcodeFound) {
     scannerState.onResult = onBarcodeFound;
     scannerState.active = true;
+    scannerState.votes = {};
     $("scannerOverlay").hidden = false;
     $("scannerHint").hidden = false;
-    $("scannerHint").textContent = "Cadre le code-barres du produit dans la zone ci-dessus.";
+    $("scannerHint").textContent = SCAN_HINT;
     $("scannerError").hidden = true;
     $("scannerReader").innerHTML = "";
 
