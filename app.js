@@ -24,7 +24,7 @@
   var MAX_SUGGESTIONS = 8;
   // API v2 + liste de champs : réponse quelques Ko au lieu de ~100 Ko.
   var OFF_API_BASE = "https://world.openfoodfacts.org/api/v2/product/";
-  var OFF_FIELDS = "product_name,product_name_fr,generic_name,generic_name_fr,brands,nutriments,serving_quantity,quantity,product_quantity,product_quantity_unit";
+  var OFF_FIELDS = "product_name,product_name_fr,generic_name,generic_name_fr,brands,nutriments,serving_quantity,quantity,product_quantity,product_quantity_unit,image_front_url";
 
   /* ---------------------------------------------------------
      Constantes métier
@@ -2293,6 +2293,7 @@
           barcode: barcode,
           packQ: pack.packQ,
           packG: pack.packG,
+          photo: p.image_front_url,
           name: name,
           kcal: round(kcal || 0),
           protein: round1(nutr["proteins_100g"] || 0),
@@ -5380,7 +5381,8 @@
               '<input type="checkbox" id="' + id + '" data-shop="' + escapeHtml(row.key) + '"' + (on ? ' checked' : '') + '>' +
               '<span class="shop-name">' + escapeHtml(row.name) +
                 (row.added ? ' <span class="shop-badge">pour tes cibles</span>' : '') +
-                (row.prod ? '<span class="shop-prod">' + escapeHtml(row.prod) + '</span>' : '') +
+                (row.code ? '<button type="button" class="shop-prod" data-photo="' + escapeHtml(row.key) + '">' + thumbHtml(row.photo) + '<span>' + (row.prod ? escapeHtml(row.prod) : "Voir la photo") + '</span></button>' :
+                  row.prod ? '<span class="shop-prod">' + escapeHtml(row.prod) + '</span>' : '') +
                 '<span class="shop-perday">' + (row.need ? 'Il te faut ' + escapeHtml(row.need) + ' · ' : '') + '≈ ' + row.perDay + ' g par jour</span>' +
                 (row.fresh ? '<span class="shop-perday">' + escapeHtml(row.fresh) + '</span>' : '') +
               '</span>' +
@@ -5618,17 +5620,75 @@
     return null;
   }
 
-  // Produits proposés pour un aliment : [{ code, name, brand, q, g }].
+  // Photos des emballages (Open Food Facts, CC BY-SA). Adresses trouvées en ligne gardées sur l'appareil.
+  var STORAGE_PHOTOS = "nl_photos_v1";
+  var PHOTO_BASE = "https://images.openfoodfacts.org/images/products/";
+
+  function photoUrl(code, rev) {
+    if (!rev) return (readJSON(STORAGE_PHOTOS) || {})[code] || "";
+    if (rev.indexOf("https:") === 0) return rev;
+    var c = ("0000000000000" + code).slice(-Math.max(13, code.length));
+    return PHOTO_BASE + c.slice(0, 3) + "/" + c.slice(3, 6) + "/" + c.slice(6, 9) + "/" + c.slice(9) + "/front_" + rev + ".400.jpg";
+  }
+
+  function savePhoto(code, url) {
+    if (typeof url !== "string" || url.indexOf(PHOTO_BASE) !== 0) return "";
+    var map = readJSON(STORAGE_PHOTOS) || {};
+    map[code] = url;
+    writeJSON(STORAGE_PHOTOS, map);
+    return url;
+  }
+
+  function thumbHtml(url) {
+    return url ? '<img class="prod-thumb" src="' + escapeHtml(url.replace(".400.jpg", ".200.jpg")) + '" alt="" width="44" height="44" loading="lazy">' : "";
+  }
+
+  var photoSheet = null, photoRow = null;
+
+  function showPhoto(url) {
+    var img = $("photoImg");
+    img.onload = function () { $("photoMsg").hidden = true; img.hidden = false; };
+    img.onerror = function () {
+      img.hidden = true;
+      $("photoMsg").hidden = false;
+      $("photoMsg").textContent = navigator.onLine === false ? "Pas de connexion : la photo ne peut pas s'afficher." : "Photo indisponible : pas encore de photo pour ce produit, ou réseau trop faible.";
+    };
+    img.src = url;
+  }
+
+  // Photo du produit en grand, pour le repérer en rayon.
+  function openPhoto(key) {
+    var row = null, groups = shopState.list.groups;
+    for (var c in groups) if (groups.hasOwnProperty(c)) groups[c].forEach(function (r) { if (r.key === key) row = { r: r, cat: c }; });
+    if (!row || !row.r.code) return;
+    photoRow = row;
+    $("photoTitle").textContent = row.r.title || row.r.name;
+    $("photoInfo").textContent = "À prendre : " + row.r.qty;
+    $("photoImg").hidden = true;
+    $("photoImg").alt = "Photo de " + (row.r.title || row.r.name);
+    $("photoMsg").hidden = false;
+    $("photoMsg").textContent = "Chargement de la photo…";
+    photoSheet.open();
+    if (row.r.photo) { showPhoto(row.r.photo); return; }
+    var code = row.r.code;
+    fetch(OFF_API_BASE + encodeURIComponent(code) + ".json?fields=image_front_url").then(function (r) { return r.json(); }).then(function (d) {
+      var url = savePhoto(code, d && d.product && d.product.image_front_url);
+      if (photoRow && photoRow.r.code === code) showPhoto(url || "data:,");
+      if (url) refreshShopping();
+    }).catch(function () { if (photoRow && photoRow.r.code === code) showPhoto("data:,"); });
+  }
+
+  // Produits proposés pour un aliment : [{ code, name, brand, q, g, photo }].
   function storeProducts(s, name) {
     var all = window.STORE_PRODUCTS && window.STORE_PRODUCTS[s.brand], t = all && storeType(name);
-    return (t && all[t] || []).map(function (p) { return { code: p[0], name: p[1], brand: p[2], q: p[3], g: p[4] }; });
+    return (t && all[t] || []).map(function (p) { return { code: p[0], name: p[1], brand: p[2], q: p[3], g: p[4], photo: photoUrl(p[0], p[5]) }; });
   }
 
   // Le produit à acheter pour une ligne de la liste, ou null (vendu au poids, inconnu…).
   function storeProductFor(s, id, name) {
     var pack = s.pack[id];
-    if (pack && pack.b === s.brand) return { mine: true, name: name, q: pack.q, g: pack.g };
     var own = findFoodById(loadFoods(), id);
+    if (pack && pack.b === s.brand) return { mine: true, name: name, q: pack.q, g: pack.g, code: own && own.barcode, photo: own && own.barcode ? photoUrl(own.barcode) : "" };
     if (own && own.barcode) return null; // déjà un produit précis
     var list = storeProducts(s, name), pick = (s.pick[s.brand] || {})[id];
     if (pick === "") return null;
@@ -5638,7 +5698,14 @@
   // Ajoute à une ligne de la liste le produit et le nombre de paquets.
   function storeRow(s, row, total) {
     var p = storeProductFor(s, row.key, row.name);
-    if (!p || !(p.g > 0)) return row;
+    if (!p || !(p.g > 0)) {
+      var own = findFoodById(loadFoods(), row.key);
+      if (own && own.barcode) { row.code = own.barcode; row.photo = photoUrl(own.barcode); }
+      return row;
+    }
+    row.code = p.code;
+    row.photo = p.photo;
+    row.title = p.mine ? row.name : p.name + (p.brand ? " — " + p.brand : "");
     row.need = /œuf/.test(row.qty) ? row.qty : total >= 1000 ? fmtNum(Math.ceil(total / 100) / 10) + " kg" : Math.ceil(total / 10) * 10 + " g";
     row.qty = Math.max(1, Math.ceil(total / p.g - 0.05)) + " × " + p.q;
     row.prod = p.mine ? "Ton produit habituel" : p.name + (p.brand && normalizeText(p.name).indexOf(normalizeText(p.brand)) < 0 ? " (" + p.brand + ")" : "");
@@ -5651,7 +5718,7 @@
     $("storeNote").hidden = !s.brand;
     $("storeNote").textContent = s.brand === "autre" ?
       "Je n'ai pas de produits tout prêts pour ce magasin : scanne les tiens avec « Changer », la liste les retiendra." :
-      "Exemples de produits de l'enseigne (Open Food Facts). Les prix et les stocks de ton magasin ne sont pas connus.";
+      "Touche une photo pour l'agrandir. Exemples de produits de l'enseigne (Open Food Facts). Les prix et les stocks de ton magasin ne sont pas connus.";
   }
 
   var storeSheet = null;
@@ -5694,8 +5761,8 @@
     $("storeChoices").innerHTML = !list.length ? "" : '<p class="add-meal-total">Produit à acheter chez ' + escapeHtml(storeName(s)) + ' :</p><ul class="swap-list">' +
       list.concat([{ code: "", name: "Autre marque, ou au poids", q: "" }]).map(function (p) {
         var on = cur ? cur.code === p.code : p.code === "";
-        return '<li><button type="button" class="swap-choice' + (on ? ' swap-on' : '') + '" aria-pressed="' + on + '" data-pick="' + escapeHtml(p.code) + '"><span>' + escapeHtml(p.name) + '</span>' +
-          (p.q ? '<small>' + escapeHtml((p.brand ? p.brand + " · " : "") + p.q) + '</small>' : '') + '</button></li>';
+        return '<li><button type="button" class="swap-choice' + (on ? ' swap-on' : '') + '" aria-pressed="' + on + '" data-pick="' + escapeHtml(p.code) + '">' + thumbHtml(p.photo) + '<span class="pick-text"><span>' + escapeHtml(p.name) + '</span>' +
+          (p.q ? '<small>' + escapeHtml((p.brand ? p.brand + " · " : "") + p.q) + '</small>' : '') + '</span></button></li>';
       }).join("") + '</ul>';
   }
 
@@ -5731,6 +5798,7 @@
         if (!local && r.portion) food.portion = r.portion;
         var pack = r.found && r.packG ? { q: r.packQ, g: r.packG } : null;
         uiConfirm("Utiliser « " + food.name + " »" + (pack ? " (" + pack.q + ")" : "") + " à la place de « " + name + " » ?", "Utiliser", function () {
+          if (r.found) savePhoto(barcode, r.photo);
           saveSwap(food, { key: key, name: name, store: true, pack: pack, add: !local });
         });
       });
@@ -5776,6 +5844,15 @@
 
   function setupStore() {
     storeSheet = makeSheet("storeSheet");
+    photoSheet = makeSheet("photoSheet");
+    $("photoClose").addEventListener("click", photoSheet.close);
+    $("photoChange").addEventListener("click", function () { var p = photoRow; photoSheet.close(); openSwap(p.r.key, p.cat); });
+    $("shopLists").addEventListener("click", function (ev) {
+      var b = ev.target.closest("[data-photo]");
+      if (b) { ev.preventDefault(); openPhoto(b.getAttribute("data-photo")); }
+    });
+    // Photo absente ou hors connexion : on retire la miniature cassée.
+    document.addEventListener("error", function (ev) { if (ev.target && ev.target.classList && ev.target.classList.contains("prod-thumb")) ev.target.hidden = true; }, true);
     $("storeBrand").innerHTML = '<option value="">Aucun</option>' + Object.keys(STORES).map(function (k) { return '<option value="' + k + '">' + escapeHtml(STORES[k]) + '</option>'; }).join("");
     $("storeBtn").addEventListener("click", openStore);
     $("storeClose").addEventListener("click", storeSheet.close);

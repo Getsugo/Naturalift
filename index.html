@@ -838,6 +838,20 @@
 </div>
 
 <!-- ===================== REMPLACER UN ALIMENT (courses) ===================== -->
+<div id="photoSheet" class="settings-overlay" hidden>
+  <div class="settings-box" role="dialog" aria-modal="true" aria-labelledby="photoTitle">
+    <div class="settings-header">
+      <span id="photoTitle"></span>
+      <button type="button" id="photoClose" class="scanner-close" aria-label="Fermer">×</button>
+    </div>
+    <p id="photoMsg" class="note"></p>
+    <img id="photoImg" class="prod-photo" alt="" hidden>
+    <p id="photoInfo" class="photo-info"></p>
+    <button type="button" id="photoChange" class="btn-secondary">Changer de produit</button>
+    <p class="note">Photo : Open Food Facts. L'emballage peut avoir changé.</p>
+  </div>
+</div>
+
 <div id="storeSheet" class="settings-overlay" hidden>
   <form id="storeForm" class="settings-box" role="dialog" aria-modal="true" aria-labelledby="storeTitle" autocomplete="off">
     <div class="settings-header">

@@ -2526,7 +2526,15 @@ input[type="time"]{ color-scheme: dark; color: var(--text); }
 
 /* Mon magasin */
 .store-btn{ width: 100%; margin: 0 0 10px; }
-.shop-prod{ display: block; font-size: 0.8rem; font-weight: 600; color: var(--cyan); }
+.shop-prod{ display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 2px 0; background: none; border: 0; text-align: left; font-size: 0.8rem; font-weight: 600; color: var(--cyan); }
+button.shop-prod{ cursor: pointer; }
+.prod-thumb{ flex: none; width: 44px; height: 44px; object-fit: contain; background: #fff; border-radius: 6px; }
+.prod-photo{ display: block; width: 100%; max-height: 56vh; object-fit: contain; background: #fff; border-radius: var(--radius-sm); }
+.prod-photo[hidden], .prod-thumb[hidden]{ display: none; }
+.photo-info{ margin: 12px 0; text-align: center; font-size: 18px; font-weight: 800; }
+#photoChange{ width: 100%; }
+#storeChoices .swap-choice{ display: flex; align-items: center; gap: 12px; }
+.pick-text{ flex: 1; min-width: 0; }
 .swap-choice.swap-on{ border-color: var(--lime); }
 #storeChoices .swap-list{ margin-bottom: 12px; }
 #swapScan, #swapMissing, #swapRemove{ width: 100%; margin: 0 0 8px; }
