@@ -2523,3 +2523,10 @@ input[type="time"]{ color-scheme: dark; color: var(--text); }
 .plan-meal ul{ list-style: none; margin: 4px 0 0; padding: 0; }
 .plan-food{ display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 6px 0; background: none; border: 0; border-top: 1px solid var(--border); text-align: left; font-size: 14px; cursor: pointer; }
 .plan-food b{ flex: none; max-width: 55%; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Mon magasin */
+.store-btn{ width: 100%; margin: 0 0 10px; }
+.shop-prod{ display: block; font-size: 0.8rem; font-weight: 600; color: var(--cyan); }
+.swap-choice.swap-on{ border-color: var(--lime); }
+#storeChoices .swap-list{ margin-bottom: 12px; }
+#swapScan, #swapMissing, #swapRemove{ width: 100%; margin: 0 0 8px; }

@@ -24,7 +24,7 @@
   var MAX_SUGGESTIONS = 8;
   // API v2 + liste de champs : réponse quelques Ko au lieu de ~100 Ko.
   var OFF_API_BASE = "https://world.openfoodfacts.org/api/v2/product/";
-  var OFF_FIELDS = "product_name,product_name_fr,generic_name,generic_name_fr,brands,nutriments,serving_quantity";
+  var OFF_FIELDS = "product_name,product_name_fr,generic_name,generic_name_fr,brands,nutriments,serving_quantity,quantity,product_quantity,product_quantity_unit";
 
   /* ---------------------------------------------------------
      Constantes métier
@@ -1932,6 +1932,7 @@
       favorites: readJSON(STORAGE_FAVORITES),
       usage: readJSON(STORAGE_USAGE),
       shopSwaps: readJSON(STORAGE_SHOP_SWAPS),
+      store: readJSON(STORAGE_STORE),
       bodyfat: readJSON(STORAGE_BODYFAT),
       bodyPhotos: photos
     };
@@ -2180,12 +2181,9 @@
     }
 
     if (data.shopSwaps && typeof data.shopSwaps === "object") {
-      out.shopSwaps = {};
-      Object.keys(data.shopSwaps).slice(0, 500).forEach(function (k) {
-        var v = data.shopSwaps[k], name = v && cleanStr(v.name, 120);
-        if (name && k.length <= 140 && k !== "__proto__") out.shopSwaps[k] = { name: name, to: v.to ? cleanFood(v.to) : null };
-      });
+      out.shopSwaps = cleanSwaps(data.shopSwaps);
     }
+    if (data.store && typeof data.store === "object") out.store = cleanStore(data.store);
 
     if (data.usage && typeof data.usage === "object") {
       var usage = {};
@@ -2243,6 +2241,7 @@
     if (data.favorites) writeJSON(STORAGE_FAVORITES, data.favorites);
     if (data.usage) writeJSON(STORAGE_USAGE, data.usage);
     if (data.shopSwaps) writeJSON(STORAGE_SHOP_SWAPS, data.shopSwaps);
+    if (data.store) writeJSON(STORAGE_STORE, data.store);
     if (data.bodyfat) writeJSON(STORAGE_BODYFAT, data.bodyfat);
     try { localStorage.removeItem(STORAGE_FOODS_FIXED); } catch (e) { /* noop */ } // une vieille sauvegarde est remise à jour aussi
 
@@ -2277,6 +2276,7 @@
         var nutr = p.nutriments || {};
 
         var name = p.product_name_fr || p.product_name || p.generic_name_fr || p.generic_name || ("Produit " + barcode);
+        name = String(name).replace(/\\'/g, "'");
         // La marque aide à distinguer deux produits au nom identique.
         var brand = p.brands ? String(p.brands).split(",")[0].trim() : "";
         if (brand && name.toLowerCase().indexOf(brand.toLowerCase()) === -1) name += " (" + brand + ")";
@@ -2287,9 +2287,12 @@
           kcal = (kj !== undefined && kj !== null) ? (kj / 4.184) : 0;
         }
 
+        var pack = offPack(p);
         onDone({
           found: true,
           barcode: barcode,
+          packQ: pack.packQ,
+          packG: pack.packG,
           name: name,
           kcal: round(kcal || 0),
           protein: round1(nutr["proteins_100g"] || 0),
@@ -5140,7 +5143,7 @@
 
   // La liste de courses : la somme des repas.
   function listFromPlan(plan) {
-    var grams = {}, tot = { kcal: 0, protein: 0 }, groups = {}, days = plan.days;
+    var grams = {}, tot = { kcal: 0, protein: 0 }, groups = {}, days = plan.days, store = loadStore();
     plan.list.forEach(function (day) {
       MEALS.forEach(function (m) { day[m.id].forEach(function (x) { grams[x[0]] = (grams[x[0]] || 0) + x[1]; }); });
       var t = dayTotals(plan, day);
@@ -5153,7 +5156,7 @@
       else if (total >= 1000) qty = fmtNum(Math.ceil(total / 100) / 10) + " kg";
       else qty = Math.max(50, Math.ceil(total / 50) * 50) + " g";
       var cat = f.role === "veg" || f.role === "fruit" ? "Fruits & légumes" : (f.role === "starch" || f.role === "breakfast" ? "Féculents & céréales" : shopCategory(f, f.name));
-      (groups[cat] = groups[cat] || []).push({ key: id, name: f.name, qty: qty, perDay: round(total / days), added: !!f.added, fresh: freshHint(f, cat, total / days, days) });
+      (groups[cat] = groups[cat] || []).push(storeRow(store, { key: id, name: f.name, qty: qty, perDay: round(total / days), added: !!f.added, fresh: freshHint(f, cat, total / days, days) }, total));
     });
     for (var c in groups) if (groups.hasOwnProperty(c)) groups[c].sort(function (a, b) { return a.name.localeCompare(b.name, "fr"); });
     return { fromJournal: plan.fromJournal, journalDays: plan.journalDays, target: plan.target,
@@ -5347,6 +5350,7 @@
     if (!plan) return;
     var list = listFromPlan(plan);
     renderMealPlan(plan);
+    renderStoreBar();
     shopState.list = list;
     var checked = loadShopChecked();
     var now = plannedTargets(profile, plan.days);
@@ -5376,7 +5380,8 @@
               '<input type="checkbox" id="' + id + '" data-shop="' + escapeHtml(row.key) + '"' + (on ? ' checked' : '') + '>' +
               '<span class="shop-name">' + escapeHtml(row.name) +
                 (row.added ? ' <span class="shop-badge">pour tes cibles</span>' : '') +
-                '<span class="shop-perday">≈ ' + row.perDay + ' g par jour</span>' +
+                (row.prod ? '<span class="shop-prod">' + escapeHtml(row.prod) + '</span>' : '') +
+                '<span class="shop-perday">' + (row.need ? 'Il te faut ' + escapeHtml(row.need) + ' · ' : '') + '≈ ' + row.perDay + ' g par jour</span>' +
                 (row.fresh ? '<span class="shop-perday">' + escapeHtml(row.fresh) + '</span>' : '') +
               '</span>' +
               '<span class="shop-qty">' + escapeHtml(row.qty) + '</span>' +
@@ -5445,6 +5450,7 @@
     $("swapTitle").textContent = "Remplacer : " + row.name;
     $("swapSearch").value = "";
     renderSwapChoices();
+    renderStoreChoices();
     swapSheet.open();
   }
 
@@ -5482,15 +5488,25 @@
     return /banane|pomme(?!s? de terre)|orange|clementine|mandarine|kiwi|poire(?!au)|fraise|raisin|fruit|peche|abricot|ananas|mangue|melon|cerise|framboise|myrtille|prune|compote/.test(normalizeText(name));
   }
 
-  function saveSwap(to) {
-    var key = swapState.key, name = swapState.name;
+  // opt : { store: lié au magasin, pack: format du produit, add: aliment à créer, key, name }.
+  function saveSwap(to, opt) {
+    opt = opt || {};
+    var key = opt.key || swapState.key, name = opt.name || swapState.name, same = to && to.id === key;
     swapSheet.close();
     var plan = readJSON(STORAGE_SHOP_PLAN), swaps = loadSwaps();
     if (to) delete swaps[to.id];
-    var done = plan ? replaceInPlan(plan, key, to, swaps) : to;
-    withUndo([STORAGE_SHOP_SWAPS, STORAGE_SHOP_PLAN], done ? name + " → " + done.name : name + " : plus proposé", function () {
+    var done = plan && !same ? replaceInPlan(plan, key, to, swaps) : to;
+    withUndo([STORAGE_SHOP_SWAPS, STORAGE_SHOP_PLAN, STORAGE_FOODS, STORAGE_STORE], same ? "Format enregistré" : done ? name + " → " + done.name : name + " : plus proposé", function () {
+      if (opt.add) saveFoods(loadFoods().concat([to]));
+      if (opt.pack) {
+        var st = loadStore();
+        st.pack[to.id] = { b: st.brand, q: opt.pack.q, g: opt.pack.g };
+        writeJSON(STORAGE_STORE, st);
+      }
+      if (same) return;
       if (plan) writeJSON(STORAGE_SHOP_PLAN, plan);
       swaps[key] = { name: name, to: to ? { id: to.id, name: to.name, kcal: to.kcal, protein: to.protein, fat: to.fat, carbs: to.carbs, portion: to.portion || null, fiber: to.fiber } : null };
+      if (opt.store) swaps[key].store = true;
       writeJSON(STORAGE_SHOP_SWAPS, swaps);
     }, refreshShopping);
   }
@@ -5501,7 +5517,7 @@
     $("swappedTitle").textContent = "Aliments que tu as changés (" + keys.length + ")";
     $("swappedList").innerHTML = keys.map(function (k) {
       return '<li class="shop-item"><span class="shop-label"><span class="shop-name">' + escapeHtml(swaps[k].name) +
-        '<span class="shop-perday">' + (swaps[k].to ? "Remplacé par " + escapeHtml(swaps[k].to.name) : "Plus proposé") + '</span></span></span>' +
+        '<span class="shop-perday">' + (swaps[k].to ? "Remplacé par " + escapeHtml(swaps[k].to.name) : swaps[k].store ? "Pas dans ton magasin" : "Plus proposé") + '</span></span></span>' +
         '<button type="button" class="shop-swap" data-back="' + escapeHtml(k) + '" aria-label="Remettre ' + escapeHtml(swaps[k].name) + '">Remettre</button></li>';
     }).join("");
   }
@@ -5536,7 +5552,7 @@
       var rows = list.groups[cat];
       if (!rows || !rows.length) return;
       lines.push(cat.toUpperCase());
-      rows.forEach(function (r) { lines.push("☐ " + r.name + " — " + r.qty); });
+      rows.forEach(function (r) { lines.push("☐ " + r.name + (r.prod && r.prod !== "Ton produit habituel" ? " : " + r.prod : "") + " — " + r.qty); });
       lines.push("");
     });
     var custom = readJSON(STORAGE_SHOP_CUSTOM) || [];
@@ -5561,8 +5577,220 @@
     uiAlert(text);
   }
 
+  /* ---------------------------------------------------------
+     Mon magasin — produits de l'enseigne (Open Food Facts, voir ciqual.js),
+     produits scannés, aliments introuvables dans ce magasin.
+     --------------------------------------------------------- */
+  // { brand, town, pick: {enseigne: {aliment: code ou ""}}, parked: {enseigne: changements}, pack: {idAliment: {b: enseigne, q, g}} }
+  var STORAGE_STORE = "nl_store_v1";
+  var STORES = { leclerc: "E.Leclerc", carrefour: "Carrefour", auchan: "Auchan", intermarche: "Intermarché", lidl: "Lidl", u: "Magasin U", aldi: "Aldi", monoprix: "Monoprix", autre: "Autre magasin" };
+
+  // Aliment de la liste → produit à chercher en rayon : [type, mots, mots exclus].
+  var STORE_TYPES = [
+    ["petitspois", /petits? pois/], ["poischiches", /pois chiche/, /sec/], ["haricots", /haricots? verts?/],
+    ["pates", /^(pates|coquillettes|spaghetti|penne|macaroni|fusilli)\b/, /tartiner|amande|brisee|feuilletee/], ["riz", /^riz\b/, /lait/], ["avoine", /avoine/, /boisson|lait|son/],
+    ["quinoa", /quinoa/], ["semoule", /^semoule|^couscous/, /lait/], ["boulgour", /boulgour/], ["lentilles", /lentille/], ["pain", /^pain (complet|de mie complet)/], ["muesli", /muesli/],
+    ["poulet", /(blanc|filet|escalope).*poulet/, /fume|tranche/], ["dinde", /(escalope|filet).*dinde/, /fume|tranche/], ["boeuf", /(boeuf hache|steak hache|hache.*boeuf).*5/, /15/], ["jambon", /^jambon (blanc|cuit)/],
+    ["thon", /^thon\b(?!.*huile)/], ["saumon", /^saumon|filet de saumon/, /fume/], ["cabillaud", /cabillaud/], ["sardines", /sardine/], ["crevettes", /crevette/], ["oeufs", /^oeufs?\b(?!.*(blanc|jaune))/],
+    ["fromageblanc", /fromage blanc/, /fruit|20|40/], ["skyr", /^skyr\b/, /fruit|vanille|fraise|myrtille/], ["yaourtgrec", /yaourt.*grec/], ["lait", /^lait.*(demi|1\/2)/], ["tofu", /^tofu/, /fume/],
+    ["olive", /huile d.?olive/], ["colza", /huile de colza/], ["amandes", /^amandes?\b/], ["noisettes", /^noisettes?\b/], ["noix", /^noix\b/, /cajou|coco|pecan|bresil|muscade|macadamia/], ["cacahuete", /beurre de cacahuete/],
+    ["brocoli", /^brocolis?\b/], ["epinards", /^epinards?\b/], ["confiture", /^confiture/], ["chocolat", /chocolat noir/]
+  ];
+
+  function loadStore() {
+    var s = readJSON(STORAGE_STORE);
+    if (!s || typeof s !== "object") s = {};
+    if (!STORES.hasOwnProperty(s.brand)) s.brand = "";
+    ["pick", "parked", "pack"].forEach(function (k) { if (!s[k] || typeof s[k] !== "object") s[k] = {}; });
+    s.town = s.town || "";
+    return s;
+  }
+
+  function storeName(s) { return (s.brand === "autre" ? s.town || STORES.autre : STORES[s.brand] + (s.town ? " " + s.town : "")); }
+
+  function storeType(name) {
+    var n = normalizeText(name), cooked = /\bcuit(e|s|es)?\b/.test(n);
+    for (var i = 0; i < STORE_TYPES.length; i++) {
+      var t = STORE_TYPES[i];
+      if (!t[1].test(n) || (t[2] && t[2].test(n))) continue;
+      return cooked && t[0] !== "jambon" && t[0] !== "crevettes" ? null : t[0];
+    }
+    return null;
+  }
+
+  // Produits proposés pour un aliment : [{ code, name, brand, q, g }].
+  function storeProducts(s, name) {
+    var all = window.STORE_PRODUCTS && window.STORE_PRODUCTS[s.brand], t = all && storeType(name);
+    return (t && all[t] || []).map(function (p) { return { code: p[0], name: p[1], brand: p[2], q: p[3], g: p[4] }; });
+  }
+
+  // Le produit à acheter pour une ligne de la liste, ou null (vendu au poids, inconnu…).
+  function storeProductFor(s, id, name) {
+    var pack = s.pack[id];
+    if (pack && pack.b === s.brand) return { mine: true, name: name, q: pack.q, g: pack.g };
+    var own = findFoodById(loadFoods(), id);
+    if (own && own.barcode) return null; // déjà un produit précis
+    var list = storeProducts(s, name), pick = (s.pick[s.brand] || {})[id];
+    if (pick === "") return null;
+    return list.filter(function (p) { return p.code === pick; })[0] || list[0] || null;
+  }
+
+  // Ajoute à une ligne de la liste le produit et le nombre de paquets.
+  function storeRow(s, row, total) {
+    var p = storeProductFor(s, row.key, row.name);
+    if (!p || !(p.g > 0)) return row;
+    row.need = /œuf/.test(row.qty) ? row.qty : total >= 1000 ? fmtNum(Math.ceil(total / 100) / 10) + " kg" : Math.ceil(total / 10) * 10 + " g";
+    row.qty = Math.max(1, Math.ceil(total / p.g - 0.05)) + " × " + p.q;
+    row.prod = p.mine ? "Ton produit habituel" : p.name + (p.brand && normalizeText(p.name).indexOf(normalizeText(p.brand)) < 0 ? " (" + p.brand + ")" : "");
+    return row;
+  }
+
+  function renderStoreBar() {
+    var s = loadStore();
+    $("storeBtn").textContent = s.brand ? "Mon magasin : " + storeName(s) : "Choisir mon magasin";
+    $("storeNote").hidden = !s.brand;
+    $("storeNote").textContent = s.brand === "autre" ?
+      "Je n'ai pas de produits tout prêts pour ce magasin : scanne les tiens avec « Changer », la liste les retiendra." :
+      "Exemples de produits de l'enseigne (Open Food Facts). Les prix et les stocks de ton magasin ne sont pas connus.";
+  }
+
+  var storeSheet = null;
+
+  function openStore() {
+    var s = loadStore();
+    $("storeBrand").value = s.brand;
+    $("storeTown").value = s.town;
+    storeSheet.open();
+  }
+
+  // Les aliments « introuvables » et les produits scannés dépendent du magasin : on les range en changeant d'enseigne.
+  function saveStore() {
+    var s = loadStore(), old = s.brand, brand = $("storeBrand").value, town = $("storeTown").value.trim().slice(0, 40);
+    storeSheet.close();
+    withUndo([STORAGE_STORE, STORAGE_SHOP_SWAPS, STORAGE_SHOP_PLAN, STORAGE_SHOP_CHECKED], brand ? "Magasin enregistré" : "Magasin retiré", function () {
+      s.brand = brand;
+      s.town = brand ? town : "";
+      if (brand !== old) {
+        var swaps = loadSwaps(), park = {};
+        Object.keys(swaps).forEach(function (k) { if (swaps[k].store) { park[k] = swaps[k]; delete swaps[k]; } });
+        var moved = Object.keys(park).length > 0, back = s.parked[brand || "-"] || {};
+        s.parked[old || "-"] = park;
+        delete s.parked[brand || "-"];
+        Object.keys(back).forEach(function (k) { if (!swaps.hasOwnProperty(k)) { swaps[k] = back[k]; moved = true; } });
+        writeJSON(STORAGE_SHOP_SWAPS, swaps);
+        writeJSON(STORAGE_STORE, s);
+        if (moved && !shopStarted()) newPlan((readJSON(STORAGE_SHOP_PLAN) || {}).seed || 0);
+      } else writeJSON(STORAGE_STORE, s);
+    }, refreshShopping);
+  }
+
+  // Dans la fenêtre « Changer » : les produits du magasin pour cet aliment.
+  function renderStoreChoices() {
+    var s = loadStore(), list = s.brand ? storeProducts(s, swapState.name) : [], cur = storeProductFor(s, swapState.key, swapState.name);
+    var own = findFoodById(loadFoods(), swapState.key);
+    if (own && own.barcode) list = [];
+    $("swapMissing").hidden = !s.brand;
+    $("swapMissing").textContent = "Pas dans mon magasin : propose autre chose";
+    $("storeChoices").innerHTML = !list.length ? "" : '<p class="add-meal-total">Produit à acheter chez ' + escapeHtml(storeName(s)) + ' :</p><ul class="swap-list">' +
+      list.concat([{ code: "", name: "Autre marque, ou au poids", q: "" }]).map(function (p) {
+        var on = cur ? cur.code === p.code : p.code === "";
+        return '<li><button type="button" class="swap-choice' + (on ? ' swap-on' : '') + '" aria-pressed="' + on + '" data-pick="' + escapeHtml(p.code) + '"><span>' + escapeHtml(p.name) + '</span>' +
+          (p.q ? '<small>' + escapeHtml((p.brand ? p.brand + " · " : "") + p.q) + '</small>' : '') + '</button></li>';
+      }).join("") + '</ul>';
+  }
+
+  function pickProduct(code) {
+    var key = swapState.key;
+    swapSheet.close();
+    withUndo([STORAGE_STORE], code ? "Produit choisi" : "Produit retiré", function () {
+      var s = loadStore();
+      (s.pick[s.brand] = s.pick[s.brand] || {})[key] = code;
+      writeJSON(STORAGE_STORE, s);
+    }, refreshShopping);
+  }
+
+  // Scanner le produit qu'on achète vraiment : il remplace l'aliment, avec son format et ses valeurs.
+  function scanMyProduct() {
+    var key = swapState.key, name = swapState.name;
+    swapSheet.close();
+    openScanner(function (barcode) {
+      var local = findFoodByBarcode(loadFoods(), barcode);
+      showToast("Recherche du produit…");
+      lookupOpenFoodFacts(barcode, function (r) {
+        if (!r.found && !local) {
+          uiAlert(r.networkError ? "Impossible de contacter Open Food Facts. Vérifie ta connexion et réessaie." :
+            "Ce produit n'est pas dans Open Food Facts (code " + barcode + "). Ajoute-le d'abord dans Aliments, puis choisis-le ici.");
+          return;
+        }
+        var food = local || { id: genId("food"), name: r.name.slice(0, 120), kcal: r.kcal, protein: r.protein, fat: r.fat, carbs: r.carbs, barcode: barcode };
+        if (!(food.kcal > 0)) {
+          uiAlert("Les valeurs de ce produit sont incomplètes. Ajoute-le d'abord dans Aliments en les complétant, puis choisis-le ici.");
+          return;
+        }
+        if (!local && r.fiber !== undefined && r.fiber !== null) food.fiber = r.fiber;
+        if (!local && r.portion) food.portion = r.portion;
+        var pack = r.found && r.packG ? { q: r.packQ, g: r.packG } : null;
+        uiConfirm("Utiliser « " + food.name + " »" + (pack ? " (" + pack.q + ")" : "") + " à la place de « " + name + " » ?", "Utiliser", function () {
+          saveSwap(food, { key: key, name: name, store: true, pack: pack, add: !local });
+        });
+      });
+    });
+  }
+
+  // Format indiqué sur Open Food Facts : { packQ: "500 g", packG: 500 }.
+  function offPack(p) {
+    var g = parseNum(p.product_quantity), unit = String(p.product_quantity_unit || "g").toLowerCase();
+    if (isNaN(g) || g < 20 || g > 10000) return {};
+    g = round(g);
+    var u = unit === "ml" ? ["ml", "L"] : ["g", "kg"];
+    return { packG: g, packQ: g >= 1000 ? fmtNum(Math.round(g / 10) / 100) + " " + u[1] : g + " " + u[0] };
+  }
+
+  function cleanSwaps(src) {
+    var out = {};
+    Object.keys(src && typeof src === "object" ? src : {}).slice(0, 500).forEach(function (k) {
+      var v = src[k], name = v && cleanStr(v.name, 120);
+      if (!name || k.length > 140 || k === "__proto__") return;
+      out[k] = { name: name, to: v.to ? cleanFood(v.to) : null };
+      if (v.store === true) out[k].store = true;
+    });
+    return out;
+  }
+
+  function cleanStore(src) {
+    var s = { brand: STORES.hasOwnProperty(src.brand) ? src.brand : "", town: cleanStr(src.town, 40) || "", pick: {}, parked: {}, pack: {} };
+    Object.keys(STORES).concat("-").forEach(function (b) {
+      var p = src.pick && src.pick[b];
+      if (p && typeof p === "object") {
+        s.pick[b] = {};
+        Object.keys(p).slice(0, 500).forEach(function (k) { if (k.length <= 140 && k !== "__proto__" && /^\d{0,14}$/.test(p[k])) s.pick[b][k] = String(p[k]); });
+      }
+      if (src.parked && src.parked[b]) s.parked[b] = cleanSwaps(src.parked[b]);
+    });
+    Object.keys(src.pack && typeof src.pack === "object" ? src.pack : {}).slice(0, 1000).forEach(function (k) {
+      var v = src.pack[k], q = v && cleanStr(v.q, 20), g = v && cleanNum(v.g, 1, 20000);
+      if (q && g && ID_RE.test(k)) s.pack[k] = { b: STORES.hasOwnProperty(v.b) ? v.b : "", q: q, g: g };
+    });
+    return s;
+  }
+
+  function setupStore() {
+    storeSheet = makeSheet("storeSheet");
+    $("storeBrand").innerHTML = '<option value="">Aucun</option>' + Object.keys(STORES).map(function (k) { return '<option value="' + k + '">' + escapeHtml(STORES[k]) + '</option>'; }).join("");
+    $("storeBtn").addEventListener("click", openStore);
+    $("storeClose").addEventListener("click", storeSheet.close);
+    $("storeForm").addEventListener("submit", function (ev) { ev.preventDefault(); saveStore(); });
+    $("swapMissing").addEventListener("click", function () { saveSwap(null, { store: true }); });
+    $("swapScan").addEventListener("click", scanMyProduct);
+    $("storeChoices").addEventListener("click", function (ev) {
+      var b = ev.target.closest("[data-pick]");
+      if (b) pickProduct(b.getAttribute("data-pick"));
+    });
+  }
+
   function setupShopping() {
     setupSwap();
+    setupStore();
     setupPlan();
     var days = readJSON(STORAGE_SHOP_DAYS);
     if (SHOP_PERIODS.hasOwnProperty(days)) shopState.days = days;

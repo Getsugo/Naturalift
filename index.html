@@ -386,6 +386,7 @@
               <option value="30">1 mois</option>
             </select>
           </div>
+          <button type="button" id="storeBtn" class="btn-secondary store-btn"></button>
           <div id="shopViews" class="segmented shop-views" role="radiogroup" aria-label="Affichage">
             <input type="radio" id="svList" name="shopView" value="list" checked><label for="svList" class="seg-btn">Liste</label>
             <input type="radio" id="svMeals" name="shopView" value="meals"><label for="svMeals" class="seg-btn">Repas</label>
@@ -397,6 +398,7 @@
             <button type="button" id="planAgain" class="btn-secondary plan-again">Proposer d'autres repas</button>
           </div>
           <div id="shopListView">
+          <p id="storeNote" class="shop-note" hidden></p>
           <div id="shopLists"></div>
           <details id="swappedWrap" class="fold" hidden>
             <summary id="swappedTitle"></summary>
@@ -836,12 +838,34 @@
 </div>
 
 <!-- ===================== REMPLACER UN ALIMENT (courses) ===================== -->
+<div id="storeSheet" class="settings-overlay" hidden>
+  <form id="storeForm" class="settings-box" role="dialog" aria-modal="true" aria-labelledby="storeTitle" autocomplete="off">
+    <div class="settings-header">
+      <span id="storeTitle">Mon magasin</span>
+      <button type="button" id="storeClose" class="scanner-close" aria-label="Fermer">×</button>
+    </div>
+    <div class="field">
+      <label for="storeBrand">Enseigne</label>
+      <select id="storeBrand"></select>
+    </div>
+    <div class="field">
+      <label for="storeTown">Ville ou nom du magasin (facultatif)</label>
+      <input type="text" id="storeTown" maxlength="40" placeholder="Ex : Fosses">
+    </div>
+    <p class="add-meal-total">La liste propose des produits de cette enseigne. Ce que tu signales comme introuvable ou que tu scannes est retenu pour ce magasin.</p>
+    <button type="submit" class="btn-primary">Enregistrer</button>
+  </form>
+</div>
+
 <div id="swapSheet" class="settings-overlay" hidden>
   <div class="settings-box" role="dialog" aria-modal="true" aria-labelledby="swapTitle">
     <div class="settings-header">
       <span id="swapTitle"></span>
       <button type="button" id="swapClose" class="scanner-close" aria-label="Fermer">×</button>
     </div>
+    <div id="storeChoices"></div>
+    <button type="button" id="swapScan" class="btn-secondary">Scanner le produit que j'achète</button>
+    <button type="button" id="swapMissing" class="btn-secondary" hidden></button>
     <button type="button" id="swapRemove" class="btn-secondary">Je n'aime pas : propose autre chose</button>
     <p class="add-meal-total">Ou choisis ce que tu préfères, la quantité s'adapte :</p>
     <input type="search" id="swapSearch" class="swap-search" placeholder="Chercher un aliment…" aria-label="Chercher un aliment" autocomplete="off">

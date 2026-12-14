@@ -9,7 +9,7 @@
    ou supprimé un fichier).
    ========================================================= */
 
-var CACHE_NAME = "naturalift-v18";
+var CACHE_NAME = "naturalift-v19";
 
 // Chemins relatifs uniquement : indispensable pour un déploiement
 // GitHub Pages sous <username>.github.io/<repo>/.
