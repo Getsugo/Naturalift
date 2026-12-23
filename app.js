@@ -4937,7 +4937,7 @@
     }
     for (var i = 0; i < 3; i++) {
       var t = dayTotals(plan, day), mp = sumRole(["main"], "protein");
-      var want = t.protein > plan.target.protein * 1.1 ? plan.target.protein * 1.1 : Math.max(t.protein, plan.target.protein);
+      var most = plan.target.protein * (plan.budget === "low" ? 1.02 : 1.1), want = t.protein > most ? most : Math.max(t.protein, plan.target.protein);
       if (mp > 0 && Math.abs(want - t.protein) > 3) scale(["main"], Math.max(0.65, Math.min(1.4, (mp + want - t.protein) / mp)));
       var gap = plan.target.kcal - dayTotals(plan, day).kcal, flex = sumRole(["starch", "breakfast"], "kcal");
       if (flex > 0 && Math.abs(gap) > 40) scale(["starch", "breakfast"], Math.max(0.4, Math.min(1.6, (flex + gap) / flex)));
@@ -4962,7 +4962,9 @@
     return offset ? seq.slice(offset % slots).concat(seq.slice(0, offset % slots)) : seq;
   }
 
-  function buildPlan(days, vary, seed) {
+  function buildPlan(days, vary, seed, store) {
+    store = store || loadStore();
+    var budget = store.budget;
     var base = planRows(days, vary);
     if (!base) return null;
     var swaps = loadSwaps(), foods = {}, byRole = {}, list = [], d;
@@ -5028,6 +5030,47 @@
       });
     }
 
+    // Budget bas ou élevé : choisit les aliments d'un rôle d'après leur prix, à
+    // protéines, calories ou poids égaux. Sans variété, seulement ceux du journal.
+    function byBudget(role, key, want) {
+      var rows = rowsOf(role), low = budget === "low", total = sum(rows, key ? val(key) : grams);
+      if (!rows.length || !(total > 0)) return;
+      function cost(id, food) { return foodCost(store, id, food.name) / (key ? food[key] : 1); }
+      var cands = rows.map(function (r) { return { r: r, c: cost(r.id, foods[r.id]) }; }), alts = [];
+      if (vary) alts = alternatives(role).filter(function (f) { return (role !== "main" || meatless || !/tofu/i.test(f.name)) && !(low && /crevette|yaourt grec/i.test(f.name)); }).map(function (f) { return { f: f, c: cost(f.id, f) }; }).filter(function (x) { return x.c > 0; });
+      alts.sort(function (a, b) { return low ? a.c - b.c : b.c - a.c; });
+      // Budget bas : ni crevettes (vendues entières) ni yaourt grec (souvent « à la grecque », pauvre en protéines).
+      // Prix inconnu : on garde l'aliment, faute de pouvoir comparer.
+      if (low && vary) cands = cands.concat(alts).sort(function (a, b) { return a.c - b.c; }).slice(0, want);
+      else cands = cands.concat(alts.slice(0, Math.max(0, want - cands.length)));
+      var known = cands.filter(function (x) { return x.c > 0; }).map(function (x) { return x.c; }), min = Math.min.apply(0, known.concat(Infinity));
+      function weight(x) { return x.c > 0 ? Math.pow(min / x.c, low ? 1.5 : -0.3) : 1; }
+      var all = cands.reduce(function (t, x) { return t + weight(x); }, 0);
+      if (budget === "high" && !alts.length) return;
+      rows.forEach(function (r) { if (!cands.some(function (x) { return x.r === r; })) delete foods[r.id]; });
+      byRole[role] = [];
+      cands.forEach(function (x) {
+        var part = total * weight(x) / all;
+        if (x.r) { x.r.daily = key ? part / foods[x.r.id][key] * 100 : part; byRole[role].push(x.r); }
+        else addRow(x.f, key ? part / x.f[key] * 100 : part, true);
+      });
+    }
+    if (budget !== "mid") {
+      var v = PLAN_VARIETY[days] + (budget === "high" ? 1 : 0);
+      byBudget("main", "protein", v);
+      byBudget("starch", "kcal", v);
+      byBudget("veg", null, v + 1);
+      byBudget("fruit", null, v);
+      ["breakfast", "dairy", "oil"].forEach(function (role) { byBudget(role, role === "oil" ? null : role === "dairy" ? "protein" : "kcal", budget === "low" ? 1 : 2); });
+      // Les lentilles coûtent peu et remplacent une partie de la viande.
+      var lentils = budget === "low" && vary && days >= 7 && resolveSwap(catalogFood(["ciq-20585", "Lentilles vertes (sèches)"]), swaps);
+      if (lentils && !foods[lentils.id] && foodRole(lentils.name, lentils) === "starch" && rowsOf("starch").length) {
+        var sk2 = sum(rowsOf("starch"), val("kcal"));
+        rowsOf("starch").forEach(function (r) { r.daily *= 0.8; });
+        addRow(lentils, sk2 * 0.2 / lentils.kcal * 100, true);
+      }
+    }
+
     function put(day, meal, r, g) { if (g > 0) day[meal].push([r.id, roundServing(foods[r.id], Math.min(g, servingMax(foods[r.id])))]); }
     function habit(r, def) { return r.meal || def; }
 
@@ -5083,7 +5126,7 @@
       return /sauce|ketchup|mayonnaise|moutarde|pizza|burger|lasagne|sandwich|quiche|kebab|tacos|fromage|soupe|emmental|comte/.test(n) ? "d" : "s";
     }, 1);
 
-    var plan = { start: todayKey(), days: days, vary: vary, seed: seed, fromJournal: base.fromJournal, journalDays: base.journalDays, target: base.target, foods: foods, list: list, done: {} };
+    var plan = { start: todayKey(), days: days, vary: vary, seed: seed, budget: budget, fromJournal: base.fromJournal, journalDays: base.journalDays, target: base.target, foods: foods, list: list, done: {} };
     // Un plat complet (pizza, lasagnes…) remplace la viande et le féculent de ce repas.
     list.forEach(function (day) {
       ["l", "d"].forEach(function (m) {
@@ -5122,7 +5165,7 @@
     if (!profile) return null;
     var vary = readJSON(STORAGE_SHOP_VARY) !== false;
     var p = readJSON(STORAGE_SHOP_PLAN);
-    var keep = p && p.list && p.days === shopState.days && p.vary === vary && DATE_RE.test(p.start);
+    var keep = p && p.list && p.days === shopState.days && p.vary === vary && (p.budget || "mid") === loadStore().budget && DATE_RE.test(p.start);
     if (keep) {
       var age = daysBetween(p.start, todayKey());
       keep = age >= 0 && age < p.days;
@@ -5143,8 +5186,9 @@
   }
 
   // La liste de courses : la somme des repas.
-  function listFromPlan(plan) {
-    var grams = {}, tot = { kcal: 0, protein: 0 }, groups = {}, days = plan.days, store = loadStore();
+  function listFromPlan(plan, store) {
+    var grams = {}, tot = { kcal: 0, protein: 0 }, groups = {}, days = plan.days;
+    store = store || loadStore();
     plan.list.forEach(function (day) {
       MEALS.forEach(function (m) { day[m.id].forEach(function (x) { grams[x[0]] = (grams[x[0]] || 0) + x[1]; }); });
       var t = dayTotals(plan, day);
@@ -5413,6 +5457,7 @@
     }
     $("shopLists").innerHTML = html;
     renderShopTotal();
+    renderBudget(plan);
 
     var boxes = $("shopLists").querySelectorAll("[data-shop]");
     for (var i = 0; i < boxes.length; i++) {
@@ -5451,6 +5496,7 @@
     swapState.key = key;
     swapState.name = row.name;
     swapState.cat = cat;
+    swapState.total = row.total;
     $("swapTitle").textContent = "Remplacer : " + row.name;
     $("swapSearch").value = "";
     renderSwapChoices();
@@ -5608,6 +5654,7 @@
     if (!STORES.hasOwnProperty(s.brand)) s.brand = "";
     ["pick", "parked", "pack", "price"].forEach(function (k) { if (!s[k] || typeof s[k] !== "object") s[k] = {}; });
     s.town = s.town || "";
+    if (!BUDGETS.hasOwnProperty(s.budget)) s.budget = "mid";
     return s;
   }
 
@@ -5688,19 +5735,20 @@
   }
 
   // Le produit à acheter pour une ligne de la liste, ou null (vendu au poids, inconnu…).
-  function storeProductFor(s, id, name) {
+  function storeProductFor(s, id, name, total) {
     var pack = s.pack[id];
     var own = findFoodById(loadFoods(), id);
     if (pack && pack.b === s.brand) return { mine: true, name: name, q: pack.q, g: pack.g, code: own && own.barcode, photo: own && own.barcode ? photoUrl(own.barcode) : "" };
     if (own && own.barcode) return null; // déjà un produit précis
     var list = storeProducts(s, name), pick = (s.pick[s.brand] || {})[id];
     if (pick === "") return null;
-    return list.filter(function (p) { return p.code === pick; })[0] || list[0] || null;
+    return list.filter(function (p) { return p.code === pick; })[0] || (list.length ? budgetProduct(s, list, name, total) : null);
   }
 
   // Ajoute à une ligne de la liste le produit et le nombre de paquets.
   function storeRow(s, row, total) {
-    var p = storeProductFor(s, row.key, row.name);
+    var p = storeProductFor(s, row.key, row.name, total);
+    row.total = total;
     if (!p || !(p.g > 0)) {
       var own = findFoodById(loadFoods(), row.key);
       if (own && own.barcode) { row.code = own.barcode; row.photo = photoUrl(own.barcode); }
@@ -5809,8 +5857,81 @@
         var s = loadStore(), b = s.brand || "-";
         s.price[b] = s.price[b] || {};
         if (v) s.price[b][row.priceKey] = Math.round(v * 100) / 100; else delete s.price[b][row.priceKey];
+        // Le produit dont on donne le prix est celui qu'on achète : il reste proposé.
+        if (v && storeProducts(s, row.name).some(function (p) { return p.code === row.priceKey; })) (s.pick[b] = s.pick[b] || {})[row.key] = row.priceKey;
         writeJSON(STORAGE_STORE, s);
       }, refreshShopping);
+    });
+  }
+
+  /* ---------------------------------------------------------
+     Budget des courses : "low", "mid" (réglage de départ) ou "high". Change les
+     aliments proposés et les produits du magasin, pas les cibles.
+     --------------------------------------------------------- */
+  var BUDGETS = { low: "Bas", mid: "Moyen", high: "Élevé" };
+  var BUDGET_NOTES = {
+    low: "Aliments et paquets les moins chers, protéines au plus près de ta cible.",
+    mid: "La liste habituelle, sans chercher le moins cher.",
+    high: "Plus de variété, de poisson et de viande, et des produits bio ou fermiers quand il y en a."
+  };
+  var QUALITY_RE = /\bbio\b|biologique|fermier|label rouge|sauvage|plein air|\baop\b/;
+
+  // Prix d'un paquet : le tien, sinon relevé, sinon estimé au kilo (0 = inconnu).
+  function packCost(s, name, p) {
+    return (s.price[s.brand || "-"] || {})[p.code] || p.price || p.g / 1000 * kiloPrice(s.brand, name, false);
+  }
+
+  // Produit proposé d'office pour `total` grammes, selon le budget.
+  function budgetProduct(s, list, name, total) {
+    if (s.budget === "high") return list.filter(function (p) { return QUALITY_RE.test(normalizeText(p.name + " " + p.brand)); })[0] || list[0];
+    if (s.budget !== "low") return list[0];
+    var best = null, min = Infinity;
+    list.forEach(function (p) {
+      var c = packCost(s, name, p) * (total > 0 ? Math.max(1, Math.ceil(total / p.g - 0.05)) : 1000 / p.g);
+      if (c > 0 && c < min) { min = c; best = p; }
+    });
+    return best || list[0];
+  }
+
+  // Prix au kilo d'un aliment avec le produit qu'on achèterait (0 = inconnu).
+  function foodCost(s, id, name) {
+    var p = storeProductFor(s, id, name);
+    if (p && p.g > 0) return packCost(s, name, p) / p.g * 1000;
+    return (s.price[s.brand || "-"] || {})[id] || kiloPrice(s.brand, name, true);
+  }
+
+  function rowsTotal(list) {
+    var t = 0;
+    for (var c in list.groups) if (list.groups.hasOwnProperty(c)) list.groups[c].forEach(function (r) { t += r.price || 0; });
+    return t;
+  }
+
+  // Les trois budgets, avec le total estimé de chacun.
+  function renderBudget(plan) {
+    var s = loadStore(), cur = s.budget, extra = 0;
+    pricedRows().forEach(function (r) { if (r.custom) extra += r.price || 0; });
+    Object.keys(BUDGETS).forEach(function (b) {
+      var t;
+      if (b === cur) t = rowsTotal(shopState.list);
+      else { s.budget = b; t = rowsTotal(listFromPlan(buildPlan(plan.days, plan.vary, plan.seed, s), s)); }
+      $("budget_" + b).checked = b === cur;
+      $("budgetPrice_" + b).textContent = "≈ " + Math.round(t + extra) + " €";
+    });
+    $("budgetNote").textContent = BUDGET_NOTES[cur];
+  }
+
+  function setupBudget() {
+    $("shopBudget").addEventListener("change", function (ev) {
+      var v = ev.target.value, cur = loadStore().budget;
+      $("budget_" + cur).checked = true; // reste comme avant si on annule
+      confirmRemake(function () {
+        withUndo([STORAGE_STORE, STORAGE_SHOP_PLAN, STORAGE_SHOP_CHECKED], "Budget " + BUDGETS[v].toLowerCase() + " : liste refaite", function () {
+          var s = loadStore();
+          s.budget = v;
+          writeJSON(STORAGE_STORE, s);
+          newPlan((readJSON(STORAGE_SHOP_PLAN) || {}).seed || 0);
+        }, refreshShopping);
+      });
     });
   }
 
@@ -5855,7 +5976,7 @@
 
   // Dans la fenêtre « Changer » : les produits du magasin pour cet aliment.
   function renderStoreChoices() {
-    var s = loadStore(), list = s.brand ? storeProducts(s, swapState.name) : [], cur = storeProductFor(s, swapState.key, swapState.name);
+    var s = loadStore(), list = s.brand ? storeProducts(s, swapState.name) : [], cur = storeProductFor(s, swapState.key, swapState.name, swapState.total);
     var own = findFoodById(loadFoods(), swapState.key);
     if (own && own.barcode) list = [];
     $("swapMissing").hidden = !s.brand;
@@ -5928,7 +6049,7 @@
   }
 
   function cleanStore(src) {
-    var s = { brand: STORES.hasOwnProperty(src.brand) ? src.brand : "", town: cleanStr(src.town, 40) || "", pick: {}, parked: {}, pack: {}, price: {} };
+    var s = { brand: STORES.hasOwnProperty(src.brand) ? src.brand : "", town: cleanStr(src.town, 40) || "", pick: {}, parked: {}, pack: {}, price: {}, budget: BUDGETS.hasOwnProperty(src.budget) ? src.budget : "mid" };
     Object.keys(STORES).concat("-").forEach(function (b) {
       var p = src.pick && src.pick[b];
       if (p && typeof p === "object") {
@@ -5977,6 +6098,7 @@
   function setupShopping() {
     setupSwap();
     setupStore();
+    setupBudget();
     setupPlan();
     var days = readJSON(STORAGE_SHOP_DAYS);
     if (SHOP_PERIODS.hasOwnProperty(days)) shopState.days = days;

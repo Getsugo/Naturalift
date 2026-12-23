@@ -387,6 +387,15 @@
             </select>
           </div>
           <button type="button" id="storeBtn" class="btn-secondary store-btn"></button>
+          <fieldset id="shopBudget" class="budget">
+            <legend>Budget</legend>
+            <div class="segmented">
+              <input type="radio" id="budget_low" name="shopBudget" value="low"><label for="budget_low" class="seg-btn"><span>Bas<small id="budgetPrice_low"></small></span></label>
+              <input type="radio" id="budget_mid" name="shopBudget" value="mid"><label for="budget_mid" class="seg-btn"><span>Moyen<small id="budgetPrice_mid"></small></span></label>
+              <input type="radio" id="budget_high" name="shopBudget" value="high"><label for="budget_high" class="seg-btn"><span>Élevé<small id="budgetPrice_high"></small></span></label>
+            </div>
+            <p id="budgetNote" class="shop-perday"></p>
+          </fieldset>
           <div id="shopViews" class="segmented shop-views" role="radiogroup" aria-label="Affichage">
             <input type="radio" id="svList" name="shopView" value="list" checked><label for="svList" class="seg-btn">Liste</label>
             <input type="radio" id="svMeals" name="shopView" value="meals"><label for="svMeals" class="seg-btn">Repas</label>

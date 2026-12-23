@@ -2548,3 +2548,10 @@ button.shop-prod{ cursor: pointer; }
 .shop-total .shop-perday{ margin-top: 6px; line-height: 1.4; }
 .shop-price{ display: block; min-height: 40px; margin: 0 0 0 auto; padding: 4px 0 4px 8px; background: none; border: 0; font: inherit; font-size: 0.95rem; color: var(--lime); white-space: nowrap; cursor: pointer; }
 .shop-price.no-price{ font-size: 0.8rem; color: var(--text-muted); text-decoration: underline; }
+
+/* Budget des courses */
+.budget{ margin: 14px 0 0; padding: 0; border: 0; min-width: 0; }
+.budget legend{ padding: 0 0 6px; font-weight: 700; }
+.budget .seg-btn{ padding: 8px 4px; line-height: 1.25; }
+.budget .seg-btn small{ display: block; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.budget .shop-perday{ margin: 8px 0 0; line-height: 1.4; }

@@ -10,6 +10,7 @@ Appli web (PWA) de nutrition pour la musculation naturelle : calcul des calories
 - **Courses et repas** : repas proposés jour par jour (3 jours à 1 mois) selon les cibles et le journal ; la liste de courses est la somme de ces repas ; chaque aliment peut être remplacé.
 - **Mon magasin** : produits de l'enseigne choisie (Leclerc, Carrefour, Auchan, Intermarché, Lidl, U, Aldi, Monoprix) avec leur format, aliments introuvables et produits scannés retenus. Données : Open Food Facts (ODbL). Photo de chaque produit, en grand quand on la touche (Open Food Facts, CC BY-SA).
 - **Prix des courses** : prix par article et total, d'après des relevés en France (Open Prices, ODbL) ou estimés au kilo ; chaque prix peut être corrigé et reste enregistré.
+- **Budget des courses** : bas, moyen ou élevé ; adapte les aliments, les produits et les repas, avec le total estimé de chacun.
 - **Journal par repas**, fibres, pesée crue ou cuite, bilan hebdomadaire qui ajuste les calories d'après le poids réel.
 - **Aliments prêts à l'emploi** : la recherche couvre ta base, puis la table **Ciqual** de l'ANSES (≈ 3 460 aliments génériques, valeurs de laboratoire, hors ligne), puis à la demande les produits de marque d'**Open Food Facts**. Un aliment choisi est copié dans ta base.
 - **Journal du jour** : toucher un aliment pour modifier sa quantité ; quantités en grammes ou en portions (« 2 œufs ») ; recherche dans ta base d'aliments (sans tenir compte des accents), scan de code-barres (Open Food Facts), saisie manuelle avec photo, repas favoris, copie du journal de la veille.
