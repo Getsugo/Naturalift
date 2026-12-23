@@ -5157,7 +5157,7 @@
       else if (total >= 1000) qty = fmtNum(Math.ceil(total / 100) / 10) + " kg";
       else qty = Math.max(50, Math.ceil(total / 50) * 50) + " g";
       var cat = f.role === "veg" || f.role === "fruit" ? "Fruits & légumes" : (f.role === "starch" || f.role === "breakfast" ? "Féculents & céréales" : shopCategory(f, f.name));
-      (groups[cat] = groups[cat] || []).push(storeRow(store, { key: id, name: f.name, qty: qty, perDay: round(total / days), added: !!f.added, fresh: freshHint(f, cat, total / days, days) }, total));
+      (groups[cat] = groups[cat] || []).push(priceRow(store, storeRow(store, { key: id, name: f.name, qty: qty, perDay: round(total / days), added: !!f.added, fresh: freshHint(f, cat, total / days, days) }, total), total, f.portion));
     });
     for (var c in groups) if (groups.hasOwnProperty(c)) groups[c].sort(function (a, b) { return a.name.localeCompare(b.name, "fr"); });
     return { fromJournal: plan.fromJournal, journalDays: plan.journalDays, target: plan.target,
@@ -5386,7 +5386,7 @@
                 '<span class="shop-perday">' + (row.need ? 'Il te faut ' + escapeHtml(row.need) + ' · ' : '') + '≈ ' + row.perDay + ' g par jour</span>' +
                 (row.fresh ? '<span class="shop-perday">' + escapeHtml(row.fresh) + '</span>' : '') +
               '</span>' +
-              '<span class="shop-qty">' + escapeHtml(row.qty) + '</span>' +
+              '<span class="shop-qty">' + escapeHtml(row.qty) + priceHtml(row.key, row.price, row.priceKind) + '</span>' +
             '</label>' +
             (on ? '' : '<button type="button" class="shop-swap" data-swap="' + escapeHtml(row.key) + '" data-cat="' + escapeHtml(cat) + '" aria-label="Changer ' + escapeHtml(row.name) + '">Changer</button>') +
           '</li>';
@@ -5394,7 +5394,7 @@
       html += '</ul>';
     });
 
-    var custom = readJSON(STORAGE_SHOP_CUSTOM) || [];
+    var custom = readJSON(STORAGE_SHOP_CUSTOM) || [], store = loadStore();
     if (custom.length) {
       html += '<h3 class="shop-cat">Ajouts perso</h3><ul class="shop-list">';
       custom.forEach(function (c) {
@@ -5404,6 +5404,7 @@
             '<label class="shop-label">' +
               '<input type="checkbox" data-shop="c:' + escapeHtml(c.id) + '"' + (on ? ' checked' : '') + '>' +
               '<span class="shop-name">' + escapeHtml(c.text) + '</span>' +
+              '<span class="shop-qty">' + priceHtml("c:" + c.id, (store.price[store.brand || "-"] || {})["c:" + c.id], "mine") + '</span>' +
             '</label>' +
             '<button type="button" class="food-del" data-shop-del="' + escapeHtml(c.id) + '" aria-label="Retirer ' + escapeHtml(c.text) + '">×</button>' +
           '</li>';
@@ -5411,6 +5412,7 @@
       html += '</ul>';
     }
     $("shopLists").innerHTML = html;
+    renderShopTotal();
 
     var boxes = $("shopLists").querySelectorAll("[data-shop]");
     for (var i = 0; i < boxes.length; i++) {
@@ -5554,7 +5556,7 @@
       var rows = list.groups[cat];
       if (!rows || !rows.length) return;
       lines.push(cat.toUpperCase());
-      rows.forEach(function (r) { lines.push("☐ " + r.name + (r.prod && r.prod !== "Ton produit habituel" ? " : " + r.prod : "") + " — " + r.qty); });
+      rows.forEach(function (r) { lines.push("☐ " + r.name + (r.prod && r.prod !== "Ton produit habituel" ? " : " + r.prod : "") + " — " + r.qty + (r.price ? " — " + (r.priceKind === "mine" ? "" : "≈ ") + euro(r.price) : "")); });
       lines.push("");
     });
     var custom = readJSON(STORAGE_SHOP_CUSTOM) || [];
@@ -5562,6 +5564,7 @@
       lines.push("AJOUTS PERSO");
       custom.forEach(function (c) { lines.push("☐ " + c.text); });
     }
+    lines.push("", "Total : " + $("shopTotalValue").textContent);
     return lines.join("\n").trim();
   }
 
@@ -5603,7 +5606,7 @@
     var s = readJSON(STORAGE_STORE);
     if (!s || typeof s !== "object") s = {};
     if (!STORES.hasOwnProperty(s.brand)) s.brand = "";
-    ["pick", "parked", "pack"].forEach(function (k) { if (!s[k] || typeof s[k] !== "object") s[k] = {}; });
+    ["pick", "parked", "pack", "price"].forEach(function (k) { if (!s[k] || typeof s[k] !== "object") s[k] = {}; });
     s.town = s.town || "";
     return s;
   }
@@ -5663,7 +5666,7 @@
     if (!row || !row.r.code) return;
     photoRow = row;
     $("photoTitle").textContent = row.r.title || row.r.name;
-    $("photoInfo").textContent = "À prendre : " + row.r.qty;
+    $("photoInfo").textContent = "À prendre : " + row.r.qty + (row.r.price ? " · " + (row.r.priceKind === "mine" ? "" : "≈ ") + euro(row.r.price) : "");
     $("photoImg").hidden = true;
     $("photoImg").alt = "Photo de " + (row.r.title || row.r.name);
     $("photoMsg").hidden = false;
@@ -5681,7 +5684,7 @@
   // Produits proposés pour un aliment : [{ code, name, brand, q, g, photo }].
   function storeProducts(s, name) {
     var all = window.STORE_PRODUCTS && window.STORE_PRODUCTS[s.brand], t = all && storeType(name);
-    return (t && all[t] || []).map(function (p) { return { code: p[0], name: p[1], brand: p[2], q: p[3], g: p[4], photo: photoUrl(p[0], p[5]) }; });
+    return (t && all[t] || []).map(function (p) { return { code: p[0], name: p[1], brand: p[2], q: p[3], g: p[4], photo: photoUrl(p[0], p[5]), price: p[6] || 0 }; });
   }
 
   // Le produit à acheter pour une ligne de la liste, ou null (vendu au poids, inconnu…).
@@ -5707,9 +5710,108 @@
     row.photo = p.photo;
     row.title = p.mine ? row.name : p.name + (p.brand ? " — " + p.brand : "");
     row.need = /œuf/.test(row.qty) ? row.qty : total >= 1000 ? fmtNum(Math.ceil(total / 100) / 10) + " kg" : Math.ceil(total / 10) * 10 + " g";
-    row.qty = Math.max(1, Math.ceil(total / p.g - 0.05)) + " × " + p.q;
+    row.packN = Math.max(1, Math.ceil(total / p.g - 0.05));
+    row.packG = p.g;
+    row.packQ = p.q;
+    row.packPrice = p.price || (p.mine ? (storeProducts(s, row.name).filter(function (x) { return x.code === p.code && x.g === p.g; })[0] || {}).price : 0);
+    row.qty = row.packN + " × " + p.q;
     row.prod = p.mine ? "Ton produit habituel" : p.name + (p.brand && normalizeText(p.name).indexOf(normalizeText(p.brand)) < 0 ? " (" + p.brand + ")" : "");
     return row;
+  }
+
+  /* ---------------------------------------------------------
+     Prix — relevés en magasin en France (Open Prices, voir ciqual.js), sinon
+     estimation d'après des produits proches, ou prix saisi par l'utilisateur.
+     --------------------------------------------------------- */
+  // Fruits et légumes vendus au poids : [clé, mots].
+  var FRESH_TYPES = [
+    ["pdt", /^pommes? de terre/], ["pommes", /^pommes?\b/], ["bananes", /^bananes?\b/], ["carottes", /^carottes?\b/], ["courgettes", /^courgettes?\b/], ["clementines", /^(clementine|mandarine)s?\b/],
+    ["brocoli", /^brocolis?\b/], ["tomates", /^tomates?\b/], ["oranges", /^oranges?\b/], ["kiwis", /^kiwis?\b/], ["poires", /^poires?\b/], ["fraises", /^fraises?\b/], ["raisin", /^raisins?\b/],
+    ["poivrons", /^poivrons?\b/], ["epinards", /^epinards?\b/], ["choufleur", /^chou.?fleur/], ["champignons", /^champignons?\b/], ["concombre", /^concombres?\b/], ["avocat", /^avocats?\b/],
+    ["patatedouce", /^patates? douces?/], ["haricots", /^haricots? verts?/], ["citron", /^citrons?\b/], ["oignon", /^oignons?\b/]
+  ];
+
+  function euro(v) { return v.toFixed(2).replace(".", ",") + " €"; }
+
+  // Prix au kilo habituel d'un aliment dans cette enseigne (ou en général), ou 0.
+  function kiloPrice(brand, name, fresh) {
+    var P = window.STORE_PRICES, n = normalizeText(name), t = null, g;
+    if (!P) return 0;
+    if (fresh && !/\b(cuite?s?|seche?s?|secs?|jus|compote|puree|conserve|surgele)/.test(n)) FRESH_TYPES.some(function (f) { if (f[1].test(n)) t = f[0]; return t; });
+    g = t && P.fresh[t] && P.fresh[t].all ? P.fresh[t] : P.kg[storeType(name)];
+    return g ? g[brand] || g.all || 0 : 0;
+  }
+
+  // Ajoute à une ligne : price (total de la ligne), priceKind ("mine", "seen", "est"), priceKey, priceG, priceLabel.
+  function priceRow(s, row, total, portion) {
+    var egg = !row.packG && portion && /œuf/.test(portion.label);
+    var grams = row.packG ? row.packN * row.packG : Math.max(50, Math.ceil(total / 50) * 50);
+    row.priceKey = row.packG && row.code || row.key;
+    row.priceG = row.packG || (egg ? 12 * portion.grams : 1000);
+    row.priceLabel = row.packG ? "un paquet de " + row.packQ : egg ? "12 œufs" : "1 kg";
+    var mine = (s.price[s.brand || "-"] || {})[row.priceKey], kg;
+    if (mine) {
+      row.price = row.packG ? row.packN * mine : grams / row.priceG * mine;
+      row.priceKind = "mine";
+    } else if (row.packPrice) {
+      row.price = row.packN * row.packPrice;
+      row.priceKind = "seen";
+    } else if ((kg = kiloPrice(s.brand, row.name, !row.packG))) {
+      row.price = grams / 1000 * kg;
+      row.priceKind = "est";
+    }
+    return row;
+  }
+
+  function priceHtml(key, price, kind) {
+    return '<button type="button" class="shop-price' + (price ? "" : " no-price") + '" data-price="' + escapeHtml(key) + '">' + (price ? (kind === "mine" ? "" : "≈ ") + euro(price) : "+ prix") + '</button>';
+  }
+
+  // Toutes les lignes qui ont (ou pourraient avoir) un prix, ajouts perso compris.
+  function pricedRows() {
+    var s = loadStore(), out = [], g = shopState.list.groups;
+    SHOP_ORDER.forEach(function (c) { (g[c] || []).forEach(function (r) { out.push(r); }); });
+    (readJSON(STORAGE_SHOP_CUSTOM) || []).forEach(function (c) {
+      var key = "c:" + c.id, v = (s.price[s.brand || "-"] || {})[key];
+      out.push({ key: key, name: c.text, custom: true, priceKey: key, priceLabel: c.text, price: v, priceKind: v ? "mine" : "" });
+    });
+    return out;
+  }
+
+  function renderShopTotal() {
+    var sum = 0, cart = 0, n = { mine: 0, seen: 0, est: 0 }, none = 0, checked = loadShopChecked();
+    pricedRows().forEach(function (r) {
+      if (!r.price) { none++; return; }
+      sum += r.price;
+      n[r.priceKind]++;
+      if (checked[r.key]) cart += r.price;
+    });
+    $("shopTotalValue").textContent = (n.seen || n.est ? "≈ " : "") + euro(sum);
+    $("shopTotalCart").hidden = !(cart > 0);
+    $("shopTotalCart").textContent = "Déjà coché : " + euro(cart) + " · reste " + euro(Math.max(0, sum - cart));
+    var parts = [];
+    if (n.mine) parts.push(n.mine + (n.mine > 1 ? " prix à toi" : " prix à toi"));
+    if (n.seen) parts.push(n.seen + (n.seen > 1 ? " prix relevés" : " prix relevé") + " dans des magasins en France");
+    if (n.est) parts.push(n.est + (n.est > 1 ? " estimés" : " estimé") + " d'après des produits proches");
+    if (none) parts.push(none + " sans prix, non compté" + (none > 1 ? "s" : ""));
+    $("shopTotalNote").textContent = parts.join(", ") + ". Le prix de ton magasin peut être différent : touche un prix pour le corriger.";
+    return sum;
+  }
+
+  // Saisir le vrai prix : retenu pour cette enseigne.
+  function askPrice(key) {
+    var row = pricedRows().filter(function (r) { return r.key === key; })[0];
+    if (!row) return;
+    uiPrompt((row.custom ? "Prix de « " + row.name + " » (en €)" : (row.title || row.name) + " : prix pour " + row.priceLabel + " (en €)") + (row.priceKind === "mine" ? ". Mets 0 pour l'effacer." : ""), "Ex : 1,99", function (text) {
+      var v = parseNum(text.replace(/€/g, ""));
+      if (isNaN(v) || v < 0 || v > 1000) { uiAlert("Écris un prix en euros, par exemple 1,99."); return; }
+      withUndo([STORAGE_STORE], v ? "Prix enregistré" : "Prix effacé", function () {
+        var s = loadStore(), b = s.brand || "-";
+        s.price[b] = s.price[b] || {};
+        if (v) s.price[b][row.priceKey] = Math.round(v * 100) / 100; else delete s.price[b][row.priceKey];
+        writeJSON(STORAGE_STORE, s);
+      }, refreshShopping);
+    });
   }
 
   function renderStoreBar() {
@@ -5718,7 +5820,7 @@
     $("storeNote").hidden = !s.brand;
     $("storeNote").textContent = s.brand === "autre" ?
       "Je n'ai pas de produits tout prêts pour ce magasin : scanne les tiens avec « Changer », la liste les retiendra." :
-      "Touche une photo pour l'agrandir. Exemples de produits de l'enseigne (Open Food Facts). Les prix et les stocks de ton magasin ne sont pas connus.";
+      "Touche une photo pour l'agrandir. Exemples de produits de l'enseigne (Open Food Facts). Les stocks de ton magasin ne sont pas connus.";
   }
 
   var storeSheet = null;
@@ -5762,7 +5864,7 @@
       list.concat([{ code: "", name: "Autre marque, ou au poids", q: "" }]).map(function (p) {
         var on = cur ? cur.code === p.code : p.code === "";
         return '<li><button type="button" class="swap-choice' + (on ? ' swap-on' : '') + '" aria-pressed="' + on + '" data-pick="' + escapeHtml(p.code) + '">' + thumbHtml(p.photo) + '<span class="pick-text"><span>' + escapeHtml(p.name) + '</span>' +
-          (p.q ? '<small>' + escapeHtml((p.brand ? p.brand + " · " : "") + p.q) + '</small>' : '') + '</span></button></li>';
+          (p.q ? '<small>' + escapeHtml((p.brand ? p.brand + " · " : "") + p.q + (p.price ? " · ≈ " + euro(p.price) : "")) + '</small>' : '') + '</span></button></li>';
       }).join("") + '</ul>';
   }
 
@@ -5826,12 +5928,17 @@
   }
 
   function cleanStore(src) {
-    var s = { brand: STORES.hasOwnProperty(src.brand) ? src.brand : "", town: cleanStr(src.town, 40) || "", pick: {}, parked: {}, pack: {} };
+    var s = { brand: STORES.hasOwnProperty(src.brand) ? src.brand : "", town: cleanStr(src.town, 40) || "", pick: {}, parked: {}, pack: {}, price: {} };
     Object.keys(STORES).concat("-").forEach(function (b) {
       var p = src.pick && src.pick[b];
       if (p && typeof p === "object") {
         s.pick[b] = {};
         Object.keys(p).slice(0, 500).forEach(function (k) { if (k.length <= 140 && k !== "__proto__" && /^\d{0,14}$/.test(p[k])) s.pick[b][k] = String(p[k]); });
+      }
+      var pr = src.price && src.price[b];
+      if (pr && typeof pr === "object") {
+        s.price[b] = {};
+        Object.keys(pr).slice(0, 1000).forEach(function (k) { var v = cleanNum(pr[k], 0.01, 1000); if (v && k.length <= 140 && k !== "__proto__") s.price[b][k] = v; });
       }
       if (src.parked && src.parked[b]) s.parked[b] = cleanSwaps(src.parked[b]);
     });
@@ -5848,6 +5955,8 @@
     $("photoClose").addEventListener("click", photoSheet.close);
     $("photoChange").addEventListener("click", function () { var p = photoRow; photoSheet.close(); openSwap(p.r.key, p.cat); });
     $("shopLists").addEventListener("click", function (ev) {
+      var pr = ev.target.closest("[data-price]");
+      if (pr) { ev.preventDefault(); askPrice(pr.getAttribute("data-price")); return; }
       var b = ev.target.closest("[data-photo]");
       if (b) { ev.preventDefault(); openPhoto(b.getAttribute("data-photo")); }
     });

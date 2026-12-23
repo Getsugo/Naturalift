@@ -2538,3 +2538,13 @@ button.shop-prod{ cursor: pointer; }
 .swap-choice.swap-on{ border-color: var(--lime); }
 #storeChoices .swap-list{ margin-bottom: 12px; }
 #swapScan, #swapMissing, #swapRemove{ width: 100%; margin: 0 0 8px; }
+
+/* Prix des courses */
+.shop-total{ margin: 0 0 14px; padding: 12px 14px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.shop-total p{ margin: 0; }
+.shop-total-line{ display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-weight: 700; }
+.shop-total-line strong{ font-size: 24px; color: var(--lime); white-space: nowrap; }
+.shop-total-cart{ font-size: 14px; font-weight: 600; }
+.shop-total .shop-perday{ margin-top: 6px; line-height: 1.4; }
+.shop-price{ display: block; min-height: 40px; margin: 0 0 0 auto; padding: 4px 0 4px 8px; background: none; border: 0; font: inherit; font-size: 0.95rem; color: var(--lime); white-space: nowrap; cursor: pointer; }
+.shop-price.no-price{ font-size: 0.8rem; color: var(--text-muted); text-decoration: underline; }
