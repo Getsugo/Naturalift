@@ -2457,13 +2457,10 @@ input[type="time"]{ color-scheme: dark; color: var(--text); }
 .daily-card{ padding-top: 8px; padding-bottom: 8px; }
 .daily-row{ display: flex; align-items: center; gap: 10px; width: 100%; min-height: 64px; padding: 8px 0; text-align: left; }
 .daily-row + .daily-row{ border-top: 1px solid var(--border); }
-.daily-link{ background: none; border-width: 1px 0 0; border-style: solid; cursor: pointer; }
 .daily-info{ flex: 1; min-width: 0; }
 .daily-name{ display: block; font-size: 15px; font-weight: 700; }
 .daily-sub{ display: block; font-size: 12.5px; color: var(--text-muted); margin: 1px 0 0; }
 .daily-info .hydration-bar{ margin-top: 6px; }
-.daily-arrow{ font-size: 22px; color: var(--text-muted); padding: 0 8px; }
-#sleepSheet .sleep-card{ border: 0; padding: 0; margin: 0; background: none; }
 
 .review-actions{ display: grid; gap: 8px; margin-top: 12px; }
 
@@ -2555,3 +2552,6 @@ button.shop-prod{ cursor: pointer; }
 .budget .seg-btn{ padding: 8px 4px; line-height: 1.25; }
 .budget .seg-btn small{ display: block; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .budget .shop-perday{ margin: 8px 0 0; line-height: 1.4; }
+
+/* Laisse la place au bouton + sous la carte Sommeil. */
+#sleepCard{ margin-bottom: 76px; }

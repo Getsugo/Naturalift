@@ -147,6 +147,17 @@ public final class SleepScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    /** Programme une alarme à l'heure pile, même en veille ; à défaut, une alarme approximative. */
+    static void setOnTime(AlarmManager am, long at, PendingIntent pi) {
+        try {
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+                return;
+            }
+        } catch (SecurityException ignored) { }
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+    }
+
     /** Recalcule tout à partir du réveil actuel. Appelé à chaque événement. */
     static void reschedule(Context ctx) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
@@ -172,9 +183,7 @@ public final class SleepScheduler {
         long now = System.currentTimeMillis();
 
         if (remind > now + 60_000L) {
-            // Rappel inexact mais autorisé en veille : quelques minutes de décalage
-            // au pire, sans demander la permission « alarmes exactes ».
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, remind, remindPi);
+            setOnTime(am, remind, remindPi);
         } else if (now < bed + 60 * 60_000L) {
             // Le moment du rappel est déjà passé (réveil réglé tard) : on prévient tout de suite.
             maybeNotify(ctx, wake, bed);

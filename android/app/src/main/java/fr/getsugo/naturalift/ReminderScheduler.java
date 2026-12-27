@@ -136,8 +136,7 @@ public final class ReminderScheduler {
             c.set(Calendar.SECOND, 0);
             c.set(Calendar.MILLISECOND, 0);
             if (c.getTimeInMillis() <= System.currentTimeMillis() + 30_000L) c.add(Calendar.DAY_OF_YEAR, 1);
-            // Inexact mais autorisé en veille : quelques minutes de décalage au pire.
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, c.getTimeInMillis(), pi);
+            SleepScheduler.setOnTime(am, c.getTimeInMillis(), pi);
         }
     }
 

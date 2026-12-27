@@ -1617,8 +1617,6 @@
       note.textContent = text;
     }
 
-    $("sleepRowValue").textContent = wake ? "Au lit à " + $("sleepBedtime").textContent + " · réveil " + hhmm(wake) : "Aucun réveil programmé";
-
     if (!app) {
       status.textContent = "Calcul manuel";
       status.className = "chip chip-muted";
@@ -1639,6 +1637,7 @@
       status.textContent = "Rappel désactivé";
       status.className = "chip chip-muted";
       toggle.textContent = "Activer le rappel";
+      if (wake) note.textContent += " Le rappel est désactivé : tu ne recevras pas de notification.";
     }
   }
 
@@ -6249,7 +6248,7 @@
   }
 
   var addState = { meal: "l" };
-  var addSheet = null, sleepSheet = null, bodySheet = null;
+  var addSheet = null, bodySheet = null;
 
   function refreshAddSheet() {
     var r = getDayRecord(currentDayKey());
@@ -6819,7 +6818,6 @@
   function setupNewScreens() {
     setupBack();
     addSheet = makeSheet("addSheet");
-    sleepSheet = makeSheet("sleepSheet");
     bodySheet = makeSheet("bodySheet");
 
     $("addMeal").innerHTML = MEALS.map(function (m) {
@@ -6828,8 +6826,6 @@
     $("addMeal").addEventListener("change", function (ev) { addState.meal = ev.target.value; refreshAddSheet(); });
     $("fabAdd").addEventListener("click", function () { openAdd(null); });
     $("addSheetClose").addEventListener("click", addSheet.close);
-    $("openSleep").addEventListener("click", function () { renderSleep(); sleepSheet.open(); });
-    $("sleepSheetClose").addEventListener("click", sleepSheet.close);
     $("reviewAccept").addEventListener("click", function () { answerReview(true); });
     $("reviewKeep").addEventListener("click", function () { answerReview(false); });
 
