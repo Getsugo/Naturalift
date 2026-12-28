@@ -789,13 +789,15 @@
     </div>
     <div id="addMeal" class="segmented meal-toggle" role="radiogroup" aria-label="Repas"></div>
     <p id="addMealTotal" class="add-meal-total"></p>
-      <div class="segmented mode-toggle mode-toggle-3" role="radiogroup" aria-label="Mode d'ajout">
+      <div class="segmented mode-toggle mode-toggle-4" role="radiogroup" aria-label="Mode d'ajout">
         <input type="radio" id="addModeDb" name="addMode" value="db" checked>
         <label for="addModeDb" class="seg-btn">Rechercher</label>
         <input type="radio" id="addModeScan" name="addMode" value="scan">
         <label for="addModeScan" class="seg-btn">Scanner</label>
         <input type="radio" id="addModeManual" name="addMode" value="manual">
         <label for="addModeManual" class="seg-btn">Manuel</label>
+        <input type="radio" id="addModeResto" name="addMode" value="resto">
+        <label for="addModeResto" class="seg-btn">Au resto</label>
       </div>
 
       <div id="frequentFoods" class="frequent-foods" hidden>
@@ -868,6 +870,33 @@
           </label>
           <button type="submit" class="btn-primary" id="scanAddSubmit">Ajouter au journal</button>
         </form>
+      </div>
+
+      <div id="restoPanel" class="resto" hidden>
+        <div id="restoPick">
+          <p class="resto-help">Choisis le plat le plus proche : rien à peser.</p>
+          <input type="search" id="restoSearch" class="swap-search" placeholder="Ex : pizza, japonais, plat du jour" aria-label="Chercher un plat" autocomplete="off">
+          <div id="restoList" class="resto-list"></div>
+          <p id="restoNone" class="note" hidden>Pas dans la liste : prends le plat le plus ressemblant, ou passe en « Manuel ».</p>
+        </div>
+        <div id="restoChosen" hidden>
+          <div class="resto-head">
+            <span id="restoIcon" class="food-ico" aria-hidden="true"></span>
+            <strong id="restoName"></strong>
+            <button type="button" id="restoBack" class="btn-ghost">Autre plat</button>
+          </div>
+          <p class="resto-label">Taille de l'assiette</p>
+          <div id="restoSizes" class="segmented resto-sizes" role="radiogroup" aria-label="Taille de l'assiette">
+            <input type="radio" id="restoSize_s" name="restoSize" value="s"><label for="restoSize_s" class="seg-btn"><span>Petite<small id="restoKcal_s"></small></span></label>
+            <input type="radio" id="restoSize_m" name="restoSize" value="m" checked><label for="restoSize_m" class="seg-btn"><span>Normale<small id="restoKcal_m"></small></span></label>
+            <input type="radio" id="restoSize_l" name="restoSize" value="l"><label for="restoSize_l" class="seg-btn"><span>Grosse<small id="restoKcal_l"></small></span></label>
+          </div>
+          <p class="resto-label">Avec quoi ?</p>
+          <div id="restoExtras" class="resto-list"></div>
+          <div id="restoTotal" class="resto-total" aria-live="polite"></div>
+          <button type="button" id="restoAdd" class="btn-primary">Ajouter au journal</button>
+          <p class="resto-help resto-foot">Estimation d'après une assiette type. Tu peux corriger ensuite en touchant la ligne dans le journal.</p>
+        </div>
       </div>
 
       <form id="foodForm" class="manual-add-form" hidden>

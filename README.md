@@ -12,6 +12,7 @@ Appli web (PWA) de nutrition pour la musculation naturelle : calcul des calories
 - **Prix des courses** : prix par article et total, d'après des relevés en France (Open Prices, ODbL) ou estimés au kilo ; chaque prix peut être corrigé et reste enregistré.
 - **Budget des courses** : bas, moyen ou élevé ; adapte les aliments, les produits et les repas, avec le total estimé de chacun.
 - **Journal par repas**, fibres, pesée crue ou cuite, bilan hebdomadaire qui ajuste les calories d'après le poids réel.
+- **Au resto** : 42 plats types (table Ciqual), trois tailles d'assiette et des à-côtés, sans rien peser ; compté dans le journal, pas dans les courses.
 - **Aliments prêts à l'emploi** : la recherche couvre ta base, puis la table **Ciqual** de l'ANSES (≈ 3 460 aliments génériques, valeurs de laboratoire, hors ligne), puis à la demande les produits de marque d'**Open Food Facts**. Un aliment choisi est copié dans ta base.
 - **Journal du jour** : toucher un aliment pour modifier sa quantité ; quantités en grammes ou en portions (« 2 œufs ») ; recherche dans ta base d'aliments (sans tenir compte des accents), scan de code-barres (Open Food Facts), saisie manuelle avec photo, repas favoris, copie du journal de la veille.
 - **Toutes les journées** : flèches ‹ › pour passer d'un jour à l'autre et compléter un oubli.

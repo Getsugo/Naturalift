@@ -2707,3 +2707,21 @@ body{ background: radial-gradient(120% 340px at 50% 0, #171d18 0, var(--bg) 100%
 }
 
 input[type="checkbox"]{ color-scheme: dark; }
+
+/* Au resto */
+.mode-toggle-4 .seg-btn{ padding: 8px 2px; font-size: 12.5px; line-height: 1.2; }
+.resto-help{ margin: 0 0 12px; font-size: 13.5px; line-height: 1.4; color: var(--text-muted); }
+.resto-foot{ margin: 12px 0 0; font-size: 12.5px; }
+.resto-list{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.resto-dish, .resto-extra{ display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 8px 12px; background: var(--surface-2); border: 1.5px solid transparent; border-radius: 14px; font-size: 14px; font-weight: 600; line-height: 1.25; text-align: left; cursor: pointer; }
+.resto-dish > span:first-child, .resto-extra > span:first-child{ flex: none; font-size: 21px; }
+.resto-extra small, .resto-sizes small{ display: block; margin-top: 1px; font-size: 12px; font-weight: 500; }
+.resto-extra small{ color: var(--text-muted); }
+.resto-extra[aria-pressed="true"]{ border-color: var(--lime); background: rgba(198,255,61,.1); }
+.resto-head{ display: flex; align-items: center; gap: 12px; }
+.resto-head strong{ flex: 1; min-width: 0; font-size: 18px; line-height: 1.25; }
+.resto-head .btn-ghost{ min-height: 44px; }
+.resto-label{ margin: 18px 0 8px; font-size: 14px; font-weight: 700; }
+.resto-total{ margin: 18px 0 12px; padding: 14px 16px; border-radius: var(--radius-md); background: linear-gradient(135deg, rgba(198,255,61,.13), rgba(198,255,61,.04)); }
+.resto-total strong{ display: block; font-size: 26px; letter-spacing: -.02em; color: var(--lime); }
+.resto-total span{ font-size: 13px; color: var(--text-muted); }

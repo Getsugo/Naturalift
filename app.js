@@ -161,7 +161,8 @@
   ];
 
   function foodIcon(name) {
-    var n = normalizeText(name);
+    var n = normalizeText(name), all = RESTO.concat(RESTO_EXTRAS);
+    if (/\(estime\)$/.test(n)) for (var j = 0; j < all.length; j++) if (all[j][1] + " (estimé)" === name) return all[j][0];
     for (var i = 0; i < FOOD_ICONS.length; i++) if (FOOD_ICONS[i][0].test(n)) return FOOD_ICONS[i][1];
     return "🍽️";
   }
@@ -2105,6 +2106,7 @@
     if (grams) e.grams = grams;
     var cooked = cleanNum(src.cookedGrams, 0.1, 100000);
     if (cooked) e.cookedGrams = cooked;
+    if (src.resto === true) e.resto = true;
     var per100 = cleanMacros(src.per100, 10000);
     if (per100) e.per100 = per100;
     if (ID_RE.test(src.foodId)) e.foodId = src.foodId;
@@ -2829,7 +2831,7 @@
   // veille…). La photo n'est pas reprise : elle pèse lourd.
   function copyEntryFields(src) {
     var out = { name: src.name, kcal: src.kcal, protein: src.protein, fat: src.fat, carbs: src.carbs };
-    var extra = ["grams", "per100", "foodId", "barcode", "portionLabel", "portionQty", "portionGrams", "fiber", "cookedGrams", "meal"];
+    var extra = ["grams", "per100", "foodId", "barcode", "portionLabel", "portionQty", "portionGrams", "fiber", "cookedGrams", "meal", "resto"];
     for (var i = 0; i < extra.length; i++) {
       if (src[extra[i]] !== undefined && src[extra[i]] !== null) out[extra[i]] = src[extra[i]];
     }
@@ -3807,6 +3809,8 @@
       cfg.dbForm.hidden = mode !== "db";
       cfg.scanPanel.hidden = mode !== "scan";
       cfg.manualForm.hidden = mode !== "manual";
+      $("restoPanel").hidden = mode !== "resto";
+      if (mode === "resto") openResto();
       if (cfg.frequentContainer) cfg.frequentContainer.classList.toggle("is-off", mode !== "db");
       if (mode !== "db") hideSuggestions();
       if (mode !== "scan") resetScanPanel();
@@ -3816,6 +3820,7 @@
     // « Scanner » ouvre la caméra tout de suite : un geste de moins.
     cfg.modeScan.addEventListener("change", function () { showMode("scan"); openScanner(handleBarcode); });
     cfg.modeManual.addEventListener("change", function () { showMode("manual"); });
+    $("addModeResto").addEventListener("change", function () { showMode("resto"); });
 
     renderFrequentChips(cfg);
   }
@@ -3979,6 +3984,7 @@
         // On garde l'identité de l'entrée (photo, lien vers la base…).
         updated.id = old.id;
         if (old.photo) updated.photo = old.photo;
+        if (old.resto) updated.resto = true;
         if (old.foodId) updated.foodId = old.foodId;
         if (old.barcode) updated.barcode = old.barcode;
         if (mealValue) updated.meal = mealValue;
@@ -4690,11 +4696,12 @@
     for (var i = 1; i <= SHOP_WINDOW_DAYS; i++) {
       var key = dateKeyFromDate(addDays(parseDateKey(today), -i));
       var r = history[key];
-      if (!r || !r.entries.length) continue;
+      // Un repas au resto compte dans le journal, mais ne se met pas dans les courses.
+      if (!r || !r.entries.some(function (x) { return !x.resto; })) continue;
       nDays++;
       for (var j = 0; j < r.entries.length; j++) {
         var e = r.entries[j];
-        if (!e.grams || e.grams <= 0) continue;
+        if (e.resto || !e.grams || e.grams <= 0) continue;
         var per100 = e.per100 || { kcal: e.kcal / e.grams * 100, protein: e.protein / e.grams * 100, fat: e.fat / e.grams * 100, carbs: e.carbs / e.grams * 100 };
         var id = e.foodId || ("n:" + normalizeText(e.name));
         if (!agg[id]) {
@@ -6400,6 +6407,157 @@
       " : " + (t.kcal ? round(t.kcal).toLocaleString("fr-FR") + " kcal · " + round(t.protein) + " g de protéines" : "rien pour l'instant");
   }
 
+  /* ---------------------------------------------------------
+     Au resto : un plat, une taille, des à-côtés, sans rien peser.
+     Chaque plat est une assiette type : [dessin, nom, [[code Ciqual, grammes], …], autres mots].
+     L'huile (17270) ou le beurre (16400) ajoutés comptent la cuisine de resto.
+     --------------------------------------------------------- */
+  var RESTO = [
+    ["🍕", "Pizza", [["25516", 400]], "margherita reine 4 fromages calzone"],
+    ["🍔", "Burger", [["25414", 260]], "hamburger cheeseburger"],
+    ["🍔", "Burger de fast-food", [["25413", 110]], "hamburger mcdo burger king quick"],
+    ["🍗", "Burger au poulet", [["25502", 220]], "kfc chicken"],
+    ["🥙", "Kebab", [["25428", 350]], "grec doner sandwich"],
+    ["🌯", "Tacos français", [["7815", 100], ["6585", 120], ["4032", 80], ["25509", 60]], "o'tacos viande sauce fromagere"],
+    ["🌯", "Burrito ou fajitas", [["25459", 350]], "mexicain tex mex"],
+    ["🥖", "Sandwich baguette", [["25543", 230]], "jambon beurre boulangerie poulet crudites"],
+    ["🥪", "Panini ou croque", [["25501", 200]], "croque monsieur madame"],
+    ["🌯", "Wrap", [["25647", 220]], "poulet crudites"],
+    ["🍗", "Nuggets ou poulet frit", [["36027", 160]], "kfc tenders wings mcdo"],
+    ["🥩", "Steak frites", [["6110", 180], ["4032", 200], ["16400", 10]], "entrecote bavette viande boeuf"],
+    ["🍗", "Poulet rôti et frites", [["36005", 200], ["4032", 200]], "volaille cuisse"],
+    ["🥩", "Viande, féculent et légumes", [["6585", 150], ["9104", 180], ["20499", 120], ["17270", 15]], "assiette plat du jour riz boeuf porc agneau"],
+    ["🍲", "Viande en sauce et riz", [["25172", 250], ["9104", 200], ["17270", 10]], "blanquette bourguignon plat du jour"],
+    ["🐟", "Poisson, féculent et légumes", [["26140", 160], ["9104", 180], ["20499", 120], ["17270", 15]], "saumon cabillaud plat du jour"],
+    ["🐟", "Fish and chips", [["25416", 60], ["26249", 130], ["4032", 200], ["17270", 15]], "poisson pane frites"],
+    ["🦪", "Moules frites", [["10082", 300], ["4032", 200]], "marinieres"],
+    ["🍝", "Pâtes carbonara", [["25135", 420], ["17270", 5]], "spaghetti tagliatelles creme"],
+    ["🍝", "Pâtes bolognaise", [["25085", 420], ["17270", 10]], "spaghetti"],
+    ["🍝", "Lasagnes", [["25081", 420], ["17270", 5]], "cannelloni"],
+    ["🍚", "Risotto", [["25187", 380], ["16400", 15]], "champignon parmesan"],
+    ["🍣", "Sushis et makis (12)", [["25456", 360]], "japonais california"],
+    ["🍜", "Ramen ou soupe de nouilles", [["9816", 180], ["6585", 70], ["22500", 50], ["25972", 400], ["17270", 15]], "japonais pho udon"],
+    ["🥢", "Bo bun", [["9124", 200], ["6585", 100], ["25616", 120], ["25674", 80], ["17270", 10]], "vietnamien nems vermicelles"],
+    ["🥡", "Nouilles sautées", [["9085", 400], ["17270", 10]], "asiatique chinois thai wok pad thai"],
+    ["🥡", "Riz cantonais et viande", [["25088", 250], ["25172", 180]], "chinois asiatique traiteur"],
+    ["🥟", "Nems (4)", [["25674", 200]], "chinois vietnamien rouleaux"],
+    ["🍛", "Curry et riz", [["25174", 280], ["9125", 200], ["17270", 10]], "indien thai poulet tikka coco"],
+    ["🥗", "Poke bowl", [["9104", 200], ["26036", 100], ["13004", 50], ["25616", 100], ["17270", 10]], "saumon bowl hawaien"],
+    ["🍲", "Couscous", [["25127", 550]], "royal merguez semoule"],
+    ["🍲", "Tajine", [["25204", 400], ["17270", 10]], "marocain poulet agneau"],
+    ["🥗", "Salade composée", [["25669", 350]], "chevre landaise nicoise"],
+    ["🥗", "Salade César", [["25628", 350]], "poulet"],
+    ["🥞", "Galette complète", [["25562", 250]], "crepe bretonne sarrasin jambon fromage oeuf"],
+    ["🍳", "Omelette et frites", [["22511", 200], ["4032", 150]], "oeufs brasserie"],
+    ["🧀", "Tartiflette", [["25137", 400]], "savoyard reblochon"],
+    ["🧀", "Fondue ou raclette", [["25509", 200], ["7000", 150]], "savoyard fromage pain"],
+    ["🥬", "Choucroute", [["25003", 550]], "alsacien brasserie"],
+    ["🫘", "Cassoulet", [["25099", 450]], "canard sud ouest"],
+    ["🌶️", "Chili con carne et riz", [["25111", 300], ["9104", 180], ["17270", 10]], "mexicain"],
+    ["🥧", "Quiche ou tarte salée", [["25573", 180]], "lorraine boulangerie"]
+  ];
+  var RESTO_EXTRAS = [
+    ["🥗", "Entrée", [["25666", 150]]], ["🍟", "Frites", [["4032", 150]]], ["🥖", "Pain", [["7000", 50]]], ["🥫", "Sauce", [["11054", 25]]],
+    ["🍰", "Dessert", [["24999", 120]]], ["🥤", "Soda 33 cl", [["18018", 330]]], ["🍺", "Bière 25 cl", [["5001", 250]]], ["🍷", "Verre de vin", [["5214", 125]]]
+  ];
+  var RESTO_SIZES = { s: ["Petite", 0.7], m: ["Normale", 1], l: ["Grosse", 1.4] };
+  var restoState = { dish: null, size: "m", extras: {} };
+
+  // Valeurs d'une assiette (ou null si la table Ciqual manque).
+  function restoTotals(parts, factor) {
+    var db = getCiqual() || [], t = { grams: 0, kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0 }, ok = true;
+    parts.forEach(function (p) {
+      var f = db.filter(function (x) { return x.code === p[0]; })[0], g = p[1] * factor;
+      if (!f) { ok = false; return; }
+      t.grams += g;
+      ["kcal", "protein", "fat", "carbs"].forEach(function (k) { t[k] += f[k] * g / 100; });
+      if (f.fiber === null) t.fiber = null; else if (t.fiber !== null) t.fiber += f.fiber * g / 100;
+    });
+    return ok ? t : null;
+  }
+
+  // Lignes du journal pour le choix en cours : le plat, puis chaque à-côté.
+  function restoEntries() {
+    var out = [], d = RESTO[restoState.dish];
+    if (!d) return out;
+    function add(name, parts, factor) {
+      var t = restoTotals(parts, factor), k = t && 100 / t.grams;
+      if (!t) return;
+      var e = { name: name + " (estimé)", kcal: round(t.kcal), protein: round1(t.protein), fat: round1(t.fat), carbs: round1(t.carbs), grams: round(t.grams), resto: true,
+        per100: { kcal: round1(t.kcal * k), protein: round1(t.protein * k), fat: round1(t.fat * k), carbs: round1(t.carbs * k) } };
+      if (t.fiber !== null) { e.fiber = round1(t.fiber); e.per100.fiber = round1(t.fiber * k); }
+      out.push(e);
+    }
+    add(d[1], d[2], RESTO_SIZES[restoState.size][1]);
+    RESTO_EXTRAS.forEach(function (x, i) { if (restoState.extras[i]) add(x[1], x[2], 1); });
+    return out;
+  }
+
+  function renderRestoList() {
+    var q = normalizeText($("restoSearch").value), html = "";
+    RESTO.forEach(function (d, i) {
+      if (q && !q.split(" ").every(function (w) { return normalizeText(d[1] + " " + d[3]).indexOf(w) >= 0; })) return;
+      html += '<button type="button" class="resto-dish" data-dish="' + i + '"><span aria-hidden="true">' + d[0] + '</span>' + escapeHtml(d[1]) + '</button>';
+    });
+    $("restoList").innerHTML = html;
+    $("restoNone").hidden = !!html;
+  }
+
+  function renderResto() {
+    var d = RESTO[restoState.dish];
+    $("restoPick").hidden = !!d;
+    $("restoChosen").hidden = !d;
+    if (!d) { renderRestoList(); return; }
+    $("restoIcon").textContent = d[0];
+    $("restoName").textContent = d[1];
+    Object.keys(RESTO_SIZES).forEach(function (k) {
+      var t = restoTotals(d[2], RESTO_SIZES[k][1]);
+      $("restoSize_" + k).checked = restoState.size === k;
+      $("restoKcal_" + k).textContent = t ? "≈ " + Math.round(t.kcal / 10) * 10 + " kcal" : "";
+    });
+    $("restoExtras").innerHTML = RESTO_EXTRAS.map(function (x, i) {
+      var t = restoTotals(x[2], 1);
+      return '<button type="button" class="resto-extra" data-extra="' + i + '" aria-pressed="' + !!restoState.extras[i] + '"><span aria-hidden="true">' + x[0] + '</span><span>' + x[1] + '<small>' + (t ? "+ " + Math.round(t.kcal / 10) * 10 + " kcal" : "") + '</small></span></button>';
+    }).join("");
+    var s = sumEntries(restoEntries());
+    $("restoTotal").innerHTML = '<strong>≈ ' + (Math.round(s.kcal / 10) * 10).toLocaleString("fr-FR") + ' kcal</strong><span>Protéines ' + round(s.protein) + ' g · Lipides ' + round(s.fat) + ' g · Glucides ' + round(s.carbs) + ' g</span>';
+  }
+
+  function openResto() {
+    restoState = { dish: null, size: "m", extras: {} };
+    $("restoSearch").value = "";
+    renderResto();
+  }
+
+  function setupResto() {
+    $("restoSearch").addEventListener("input", renderRestoList);
+    $("restoSearch").addEventListener("keydown", function (ev) { if (ev.key === "Enter") ev.preventDefault(); });
+    $("restoList").addEventListener("click", function (ev) {
+      var b = ev.target.closest("[data-dish]");
+      if (!b) return;
+      restoState.dish = parseInt(b.getAttribute("data-dish"), 10);
+      renderResto();
+      $("addSheet").scrollTop = 0;
+    });
+    $("restoBack").addEventListener("click", function () { restoState.dish = null; renderResto(); });
+    $("restoSizes").addEventListener("change", function (ev) { restoState.size = ev.target.value; renderResto(); });
+    $("restoExtras").addEventListener("click", function (ev) {
+      var b = ev.target.closest("[data-extra]"), i = b && b.getAttribute("data-extra");
+      if (!b) return;
+      restoState.extras[i] = !restoState.extras[i];
+      renderResto();
+      $("restoExtras").querySelector('[data-extra="' + i + '"]').focus();
+    });
+    $("restoAdd").addEventListener("click", function () {
+      var list = restoEntries(), r = list.length && ensureDayRecord(currentDayKey()), name = r && RESTO[restoState.dish][1];
+      if (!r) return;
+      withUndo([STORAGE_HISTORY], "Ajouté : " + name + (list.length > 1 ? " et " + (list.length - 1) + " à-côté" + (list.length > 2 ? "s" : "") : ""), function () {
+        list.forEach(function (e) { e.meal = addState.meal; addFoodToDay(r.date, e); });
+      }, function () { refreshTracker(); refreshAddSheet(); });
+      openResto();
+    });
+  }
+
   function openAdd(meal) {
     addState.meal = meal || defaultMeal();
     $("meal-" + addState.meal).checked = true;
@@ -7123,6 +7281,8 @@
       save: function (dateKey, entry) { entry.meal = addState.meal; return addFoodToDay(dateKey, entry); },
       onAdded: function () { refreshTracker(); refreshAddSheet(); }
     });
+
+    setupResto();
 
     // Navigation entre les jours
     $("dayPrev").addEventListener("click", function () {
