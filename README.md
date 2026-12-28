@@ -24,6 +24,7 @@ Appli web (PWA) de nutrition pour la musculation naturelle : calcul des calories
 - **Poids** : pesées datées, courbe de tendance sur 7 jours, suggestion d'ajustement, mise à jour des cibles quand le poids change, mensurations.
 - **Annuler** : chaque suppression peut être annulée pendant quelques secondes.
 - **Sauvegarde** : export / import JSON de toutes les données, avec rappel si la dernière sauvegarde est ancienne.
+- Quantités naturelles : fruits, œufs et légumes à la pièce (1 kiwi, 3 œufs), assiettes plafonnées, compléments en pain, fruit ou amandes
 
 ## Appli Android
 

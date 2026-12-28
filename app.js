@@ -144,6 +144,70 @@
   };
   var STORAGE_PORTIONS_SEEDED = "nl_portions_seeded_v1";
 
+  // Vignette d'un aliment, d'après son nom : [mots, dessin].
+  var FOOD_ICONS = [
+    [/pizza/, "🍕"], [/burger|sandwich/, "🍔"], [/kebab|tacos|wrap|tortilla/, "🌯"], [/lasagne|\bpates\b|spaghetti|macaroni|coquillette|penne/, "🍝"], [/soupe|potage/, "🍲"],
+    [/chocolat|nutella|cacao/, "🍫"], [/\bmiel\b/, "🍯"], [/confiture|gelee/, "🍓"], [/glace|sorbet/, "🍨"], [/gateau|biscuit|cookie|brownie/, "🍪"], [/bonbon/, "🍬"],
+    [/\bcafe\b/, "☕"], [/\bthe\b|tisane/, "🍵"], [/whey|proteine|caseine|shaker/, "🥤"], [/\bjus\b|soda|cola|sirop/, "🧃"], [/\bvin\b/, "🍷"], [/biere/, "🍺"],
+    [/cacahuete|arachide|amande|cajou|pistache/, "🥜"], [/\bnoix\b|noisette/, "🌰"], [/\bhuile\b|olive/, "🫒"], [/beurre/, "🧈"],
+    [/poulet|dinde|volaille|canard/, "🍗"], [/jambon|bacon|lardon|porc/, "🥓"], [/boeuf|steak|veau|agneau|viande/, "🥩"], [/\bthon\b|sardine|maquereau/, "🐟"],
+    [/saumon|cabillaud|colin|merlu|truite|poisson/, "🐟"], [/crevette/, "🦐"], [/tofu|seitan|tempeh/, "🍢"], [/\boeufs?\b/, "🥚"],
+    [/fromage blanc|skyr|yaourt|petit suisse|faisselle|\blait\b/, "🥛"], [/fromage|emmental|comte|mozzarella|camembert|gruyere|feta|chevre/, "🧀"],
+    [/avoine|muesli|granola|cereales|porridge/, "🥣"], [/\bpain\b|biscotte|brioche/, "🍞"], [/\briz\b/, "🍚"], [/semoule|couscous|quinoa|boulgour|\bble\b/, "🌾"], [/lentille|pois chiche|haricots? (rouge|blanc|noir)/, "🫘"],
+    [/patates? douces?/, "🍠"], [/pommes? de terre|frites?/, "🥔"], [/kiwi/, "🥝"], [/clementine|mandarine|orange/, "🍊"], [/citron/, "🍋"], [/pomme/, "🍎"], [/poire/, "🍐"], [/banane/, "🍌"],
+    [/fraise|framboise/, "🍓"], [/raisin/, "🍇"], [/peche|nectarine|abricot/, "🍑"], [/ananas/, "🍍"], [/mangue/, "🥭"], [/melon/, "🍈"], [/pasteque/, "🍉"], [/cerise/, "🍒"], [/myrtille/, "🫐"],
+    [/avocat/, "🥑"], [/tomate/, "🍅"], [/carotte/, "🥕"], [/courgette|concombre/, "🥒"], [/poivron/, "🫑"], [/aubergine/, "🍆"], [/brocoli|chou/, "🥦"], [/champignon/, "🍄"], [/\bmais\b/, "🌽"],
+    [/oignon|echalote/, "🧅"], [/salade|epinard|haricots? verts?|petits pois|legume/, "🥬"], [/sauce|ketchup|mayonnaise|moutarde/, "🥫"]
+  ];
+
+  function foodIcon(name) {
+    var n = normalizeText(name);
+    for (var i = 0; i < FOOD_ICONS.length; i++) if (FOOD_ICONS[i][0].test(n)) return FOOD_ICONS[i][1];
+    return "🍽️";
+  }
+
+  function foodIconHtml(name) { return '<span class="food-ico" aria-hidden="true">' + foodIcon(name) + '</span>'; }
+
+  // Aliments qui se comptent à la pièce : [début du nom, nom de la pièce, grammes
+  // mangés, maximum par repas, demi-pièce possible]. Poids moyens, sans peau ni noyau.
+  var PIECES = [
+    [/^kiwis?\b/, "kiwi", 75, 1], [/^(clementine|mandarine)s?\b/, "clémentine", 70, 2], [/^pommes?\b(?! de terre)/, "pomme", 150, 1],
+    [/^poires?\b/, "poire", 150, 1], [/^oranges?\b/, "orange", 150, 1], [/^bananes?\b/, "banane", 120, 1], [/^peches?\b/, "pêche", 130, 1],
+    [/^(nectarine|brugnon)s?\b/, "nectarine", 130, 1], [/^abricots?\b/, "abricot", 45, 3], [/^prunes?\b/, "prune", 35, 4], [/^figues?\b/, "figue", 50, 3],
+    [/^pamplemousses?\b/, "pamplemousse", 200, 1, true], [/^mangues?\b/, "mangue", 200, 1, true], [/^avocats?\b/, "avocat", 140, 1, true],
+    [/^tomates?\b(?!.*cerise)/, "tomate", 120, 2], [/^carottes?\b/, "carotte", 100, 2], [/^courgettes?\b/, "courgette", 200, 1],
+    [/^poivrons?\b/, "poivron", 150, 1], [/^concombres?\b/, "concombre", 300, 1, true], [/^aubergines?\b/, "aubergine", 250, 1, true],
+    [/^pommes? de terre\b/, "pomme de terre", 150, 3], [/^patates? douces?\b/, "patate douce", 250, 1, true],
+    [/^oeufs?\b/, "œuf", 50, 3], [/^(steaks? haches?|boeuf hache|viande hachee)\b/, "steak haché", 125, 2]
+  ];
+
+  function pieceRule(name) {
+    var n = normalizeText(name), i;
+    if (/\bjus\b|compote|\bseche(e|s|es)?\b|\bsecs?\b|confit|sirop|puree|chips|nectar|tarte|gateau|yaourt|glace|confiture|cuit|vapeur|surgele|frit|appertis|conserve|poudre|\bblancs? d|\bjaunes?\b.*oeuf|^oeufs?.*(blanc|jaune|brouille)|omelette|soupe|sauce|dauphine|noisette|duchesse|rapee|farci/.test(n)) return null;
+    for (i = 0; i < PIECES.length; i++) if (PIECES[i][0].test(n)) return { label: PIECES[i][1], grams: PIECES[i][2], max: PIECES[i][3], half: !!PIECES[i][4] };
+    return null;
+  }
+
+  // Portion d'un aliment : la sienne, sinon la pièce habituelle (« kiwi », « pomme »…).
+  function portionOf(food) {
+    var r = food.portion ? null : pieceRule(food.name);
+    return food.portion || (r ? { label: r.label, grams: r.grams } : null);
+  }
+
+  // « 1 kiwi », « 3 œufs », « ½ avocat », « 2 boîtes égouttées », « 1 ½ c. à soupe ».
+  function pieceText(n, label) {
+    var whole = Math.floor(n + 0.02), half = Math.abs(n - whole - 0.5) < 0.02;
+    if (!half && Math.abs(n - Math.round(n)) > 0.02) return fmtNum(round1(n)) + " × " + label;
+    var num = half ? (whole ? whole + " ½" : "½") : String(Math.round(n));
+    if (n < 2) return num + " " + label;
+    var stop = false;
+    return num + " " + label.split(" ").map(function (w) {
+      if (/^(de|du|des|à|a|au|en|avec|d'.*)$/i.test(w)) stop = true;
+      if (stop || !/^[a-zà-ÿœæ-]{3,}$/i.test(w) || /[sxz]$/i.test(w)) return w;
+      return w + (/(eau|eu)$/i.test(w) ? "x" : "s");
+    }).join(" ");
+  }
+
   /* ---------------------------------------------------------
      Utilitaires génériques
      --------------------------------------------------------- */
@@ -687,6 +751,7 @@
     var portion = food.portion || null;
     // Œufs Ciqual : on compte à l'unité (≈ 55 g sans coquille).
     if (!portion && /^(oeuf|œuf)\b/i.test(food.name)) portion = { label: "œuf", grams: 55 };
+    if (!portion) portion = portionOf(food);
     createFood({ name: food.name, kcal: food.kcal, protein: food.protein, fat: food.fat, carbs: food.carbs, fiber: food.fiber, barcode: food.barcode || null, portion: portion });
     return findFoodByName(loadFoods(), food.name);
   }
@@ -2754,7 +2819,7 @@
   // "2 × œuf (100 g)" ou "150 g"
   function entryQtyText(e) {
     if (e.portionQty && e.portionLabel && e.grams) {
-      return fmtNum(round1(e.portionQty)) + " × " + e.portionLabel + " (" + fmtNum(round1(e.grams)) + " g)";
+      return pieceText(e.portionQty, e.portionLabel) + " (" + fmtNum(round1(e.grams)) + " g)";
     }
     if (e.cookedGrams) return fmtNum(round1(e.cookedGrams)) + " g cuit (" + fmtNum(round(e.grams)) + " g cru)";
     return e.grams ? fmtNum(round1(e.grams)) + " g" : "";
@@ -4009,7 +4074,7 @@
   }
 
   function qtyLabel(food, q) {
-    if (q.portionQty) return q.portionQty + " × " + food.portion.label;
+    if (q.portionQty) return pieceText(q.portionQty, food.portion.label);
     return fmtNum(q.grams) + " g";
   }
 
@@ -4265,7 +4330,7 @@
                 ' · P ' + round(totals.protein) + ' g' + (status === "progress" ? ' · en cours' : '') +
               '</span>' +
             '</span>' +
-            '<span class="h-kcal">' + round(totals.kcal) + ' / ' + round(target.kcal) + ' kcal</span>' +
+            '<span class="h-kcal"><b>' + round(totals.kcal).toLocaleString("fr-FR") + '</b> / ' + round(target.kcal).toLocaleString("fr-FR") + ' kcal</span>' +
           '</button>' +
         '</li>';
     }
@@ -4439,7 +4504,7 @@
       var f = foods[i];
       var barcodeTag = (f.portion ? ' · 1 ' + escapeHtml(f.portion.label) + ' = ' + fmtNum(f.portion.grams) + ' g' : '') + (f.barcode ? ' · 📷' : '');
       html +=
-        '<li class="food-db-row">' +
+        '<li class="food-db-row">' + foodIconHtml(f.name) +
           '<div class="fdb-info">' +
             '<span class="fdb-name">' + escapeHtml(f.name) + '</span>' +
             '<span class="fdb-macros">' + f.kcal + ' kcal · P' + fmtNum(f.protein) + ' L' + fmtNum(f.fat) + ' G' + fmtNum(f.carbs) + ' /100g' + barcodeTag + '</span>' +
@@ -4563,6 +4628,9 @@
     if (days <= 7 || /surgele|appertis|boite|conserve|\bsec(he)?s?\b|poudre|lyophilis|compote|jus/.test(n)) return "";
     var perWeek = daily * 7;
     var week = perWeek >= 1000 ? fmtNum(Math.round(perWeek / 100) / 10) + " kg" : Math.max(50, Math.round(perWeek / 50) * 50) + " g";
+    var r = pieceRule(it.name), c = r && it.portion ? Math.max(1, Math.round(perWeek / it.portion.grams)) : 0;
+    if (c && r.label !== "pomme de terre") week = pieceText(c, r.label);
+    if (cat === "Fruits & légumes" && c && isFruit(it.name)) return "Frais : " + week + " par semaine";
     if (/poulet|dinde|volaille|canard|boeuf|steak|veau|porc|agneau|saumon|cabillaud|colin|merlu|truite|poisson|viande/.test(n)) return "Frais : à congeler, ou " + week + " par semaine";
     if (cat === "Fruits & légumes") return "Frais : " + week + " par semaine, ou surgelé";
     if (/\bpain\b/.test(n)) return "À congeler, ou " + week + " par semaine";
@@ -4679,7 +4747,7 @@
     if (id.indexOf("ciq-") === 0) {
       var code = id.slice(4), db = getCiqual() || [];
       for (i = 0; i < db.length; i++) {
-        if (db[i].code === code) return { id: id, name: entry[1] || db[i].name, kcal: round(db[i].kcal), protein: round1(db[i].protein), fat: round1(db[i].fat), carbs: round1(db[i].carbs), fiber: db[i].fiber === null ? undefined : round1(db[i].fiber), portion: db[i].portion || null };
+        if (db[i].code === code) return { id: id, name: entry[1] || db[i].name, kcal: round(db[i].kcal), protein: round1(db[i].protein), fat: round1(db[i].fat), carbs: round1(db[i].carbs), fiber: db[i].fiber === null ? undefined : round1(db[i].fiber), portion: db[i].portion || portionOf({ name: entry[1] || db[i].name }) };
       }
       return null;
     }
@@ -4903,18 +4971,33 @@
     return t;
   }
 
-  // Quantité facile à servir : unités entières (œuf, pot, boîte), sinon 5 ou 10 g.
+  // Quantité facile à servir : pièces entières (1 kiwi, 2 œufs, 1 pot), sinon 5 ou 10 g.
   function roundServing(food, g) {
-    var u = food.portion && food.portion.grams;
-    if (u >= 35 && g / u >= 0.6) return Math.round(g / u) * u;
+    var u = food.portion && food.portion.grams, r = pieceRule(food.name), n;
+    if (u > 0 && r) {
+      n = r.half ? Math.round(g / u * 2) / 2 : Math.round(g / u);
+      return round1(Math.max(r.half ? 0.5 : 1, Math.min(n, food.role === "main" ? Math.max(r.max, 4 * 50 / u) : r.max)) * u);
+    }
+    if (u >= 25 && g / u >= 0.6) return round1(Math.round(g / u) * u);
     var step = food.role === "oil" || food.role === "nuts" || food.role === "powder" ? 5 : 10;
     return Math.max(step, Math.round(g / step) * step);
   }
 
-  function servingMax(food) {
-    if (food.role === "main") return 260;
-    if (food.role === "starch") return food.kcal >= 250 ? 200 : 500;
-    if (food.role === "breakfast") return 130;
+  // Le plus qu'on mange d'un aliment en un repas. Avec seulement les aliments
+  // du journal, les féculents montent plus haut : rien d'autre ne peut compléter.
+  function servingMax(food, plan) {
+    var only = plan && plan.vary === false;
+    switch (food.role) {
+      case "main": return 240;
+      case "starch": return food.kcal >= 250 ? (only ? 200 : 150) : only ? 500 : /^pommes? de terre/.test(normalizeText(food.name)) ? 450 : 300;
+      case "breakfast": return only ? 130 : 105;
+      case "dairy": return only ? 300 : 200;
+      case "veg": return 250;
+      case "fruit": return 150;
+      case "nuts": return 40;
+      case "oil": return 20;
+      case "powder": return 60;
+    }
     return 500;
   }
 
@@ -4925,7 +5008,9 @@
       MEALS.forEach(function (m) {
         day[m.id].forEach(function (x) {
           var f = plan.foods[x[0]];
-          if (roles.indexOf(f.role) >= 0) x[1] = roundServing(f, Math.min(servingMax(f), x[1] * factor));
+          // Un steak ou une boîte de thon reste entier : c'est l'autre repas qui compense.
+          if (factor > 1 && f.role === "main" && f.portion && f.portion.grams >= 100) return;
+          if (roles.indexOf(f.role) >= 0) x[1] = roundServing(f, Math.min(servingMax(f, plan), x[1] * factor));
         });
       });
     }
@@ -4974,7 +5059,7 @@
       if (foods[food.id]) { byRole[foods[food.id].role].forEach(function (r) { if (r.id === food.id) r.daily += daily; }); return; }
       foods[food.id] = { name: food.name, kcal: food.kcal, protein: food.protein, fat: food.fat, carbs: food.carbs, role: role };
       if (typeof food.fiber === "number") foods[food.id].fiber = food.fiber;
-      if (food.portion) foods[food.id].portion = food.portion;
+      if (portionOf(food)) foods[food.id].portion = portionOf(food);
       if (added) foods[food.id].added = true;
       (byRole[role] = byRole[role] || []).push({ id: food.id, daily: daily, typical: extra && extra.typical, meal: extra && extra.meal });
     }
@@ -5070,7 +5155,12 @@
       }
     }
 
-    function put(day, meal, r, g) { if (g > 0) day[meal].push([r.id, roundServing(foods[r.id], Math.min(g, servingMax(foods[r.id])))]); }
+    function put(day, meal, r, g) {
+      var f = foods[r.id];
+      // Un steak ou une boîte de thon par repas, sauf si ton journal montre que tu en manges plus.
+      if (vary && f.role === "main" && f.portion && f.portion.grams >= 100) g = Math.min(g, Math.max(r.typical || 0, f.portion.grams));
+      if (g > 0) day[meal].push([r.id, roundServing(foods[r.id], Math.min(g, Math.max(r.typical || 0, servingMax(foods[r.id], { vary: vary }))))]);
+    }
     function habit(r, def) { return r.meal || def; }
 
     // Repas principaux : même dose de protéines, de féculents et de légumes
@@ -5125,7 +5215,7 @@
       return /sauce|ketchup|mayonnaise|moutarde|pizza|burger|lasagne|sandwich|quiche|kebab|tacos|fromage|soupe|emmental|comte/.test(n) ? "d" : "s";
     }, 1);
 
-    var plan = { start: todayKey(), days: days, vary: vary, seed: seed, budget: budget, fromJournal: base.fromJournal, journalDays: base.journalDays, target: base.target, foods: foods, list: list, done: {} };
+    var plan = { v: 2, start: todayKey(), days: days, vary: vary, seed: seed, budget: budget, fromJournal: base.fromJournal, journalDays: base.journalDays, target: base.target, foods: foods, list: list, done: {} };
     // Un plat complet (pizza, lasagnes…) remplace la viande et le féculent de ce repas.
     list.forEach(function (day) {
       ["l", "d"].forEach(function (m) {
@@ -5141,8 +5231,39 @@
       addRow(top, Math.min(110, lack / top.kcal * 100), true);
       list.forEach(function (day) { put(day, "b", rowsOf("breakfast")[0], rowsOf("breakfast")[0].daily); balanceDay(plan, day); });
     }
+    // Des assiettes normales ne suffisent pas toujours : on complète avec du pain,
+    // un fruit ou des amandes plutôt qu'avec une montagne de riz.
+    if (vary) list.forEach(function (day) {
+      [["d-paincomplet", "b", 2], ["d-banane", "s", 1], ["d-paincomplet", "s", 2], ["d-amandes", "s", 1], ["d-paincomplet", "d", 2], ["d-paincomplet", "l", 2]].forEach(function (x) {
+        if (budget === "low" && x[0] === "d-amandes") return;
+        var gap = plan.target.kcal - dayTotals(plan, day).kcal, f = gap > 90 && resolveSwap(catalogFood([x[0]]), swaps), p = f && portionOf(f);
+        if (!p || day[x[1]].some(function (y) { return y[0] === f.id; })) return;
+        var n = Math.min(x[2], Math.round(gap / (f.kcal * p.grams / 100)));
+        if (n < 1) return;
+        if (!foods[f.id]) {
+          foods[f.id] = { name: f.name, kcal: f.kcal, protein: f.protein, fat: f.fat, carbs: f.carbs, role: foodRole(f.name, f), portion: p, added: true };
+          if (typeof f.fiber === "number") foods[f.id].fiber = f.fiber;
+        }
+        day[x[1]].push([f.id, round1(n * p.grams)]);
+      });
+      balanceDay(plan, day);
+    });
     prunePlan(plan);
     return plan;
+  }
+
+  // Plan d'avant les pièces entières, déjà commencé : mêmes repas, quantités arrondies.
+  function wholePieces(plan) {
+    Object.keys(plan.foods).forEach(function (id) { var p = portionOf(plan.foods[id]); if (p) plan.foods[id].portion = p; });
+    plan.list.forEach(function (day, i) {
+      if (daysBetween(plan.start, todayKey()) > i) return;
+      MEALS.forEach(function (m) {
+        if (plan.done && plan.done[dateKeyFromDate(addDays(parseDateKey(plan.start), i)) + m.id]) return;
+        day[m.id].forEach(function (x) { var f = plan.foods[x[0]]; if (pieceRule(f.name)) x[1] = roundServing(f, x[1]); });
+      });
+    });
+    plan.v = 2;
+    writeJSON(STORAGE_SHOP_PLAN, plan);
   }
 
   // Retire du plan les aliments qui ne servent dans aucun repas.
@@ -5169,6 +5290,7 @@
       var age = daysBetween(p.start, todayKey());
       keep = age >= 0 && age < p.days;
     }
+    if (keep && p.v !== 2) { if (shopStarted()) wholePieces(p); else keep = false; }
     if (keep && !shopStarted()) {
       var t = plannedTargets(profile, p.days);
       if (Math.abs(t.kcal - p.target.kcal) >= 50 || Math.abs(t.protein - p.target.protein) >= 8) keep = false;
@@ -5184,6 +5306,15 @@
     return plan;
   }
 
+  // « ≈ 2 œufs par jour », « ≈ 525 g en tout », « ≈ 150 g par jour »
+  function perDayText(f, total, days) {
+    var u = f.portion && pieceRule(f.name) ? f.portion.grams : 0, n = u ? Math.round(total / u / days) : 0;
+    if (u && f.portion.label === "pomme de terre") return "≈ " + pieceText(Math.round(total / u), f.portion.label) + " en tout";
+    if (u && total / u / days >= 0.95) return "≈ " + pieceText(n, f.portion.label) + " par jour";
+    if (u) return "≈ " + (total >= 1000 ? fmtNum(Math.round(total / 100) / 10) + " kg" : round(total) + " g") + " en tout";
+    return "≈ " + round(total / days) + " g par jour";
+  }
+
   // La liste de courses : la somme des repas.
   function listFromPlan(plan, store) {
     var grams = {}, tot = { kcal: 0, protein: 0 }, groups = {}, days = plan.days;
@@ -5196,11 +5327,11 @@
     Object.keys(grams).forEach(function (id) {
       var f = plan.foods[id], total = grams[id], qty;
       var n = f.portion && f.portion.grams > 0 ? Math.max(1, Math.ceil(total / f.portion.grams - 0.05)) : 0;
-      if (n && n <= 24 * Math.max(1, days / 7)) qty = n + " × " + f.portion.label;
+      if (n && n <= 24 * Math.max(1, days / 7)) qty = f.portion.label === "pomme de terre" ? fmtNum(Math.ceil(total / 100) / 10) + " kg" : pieceText(n, f.portion.label);
       else if (total >= 1000) qty = fmtNum(Math.ceil(total / 100) / 10) + " kg";
       else qty = Math.max(50, Math.ceil(total / 50) * 50) + " g";
       var cat = f.role === "veg" || f.role === "fruit" ? "Fruits & légumes" : (f.role === "starch" || f.role === "breakfast" ? "Féculents & céréales" : shopCategory(f, f.name));
-      (groups[cat] = groups[cat] || []).push(priceRow(store, storeRow(store, { key: id, name: f.name, qty: qty, perDay: round(total / days), added: !!f.added, fresh: freshHint(f, cat, total / days, days) }, total), total, f.portion));
+      (groups[cat] = groups[cat] || []).push(priceRow(store, storeRow(store, { key: id, name: f.name, qty: qty, perDay: perDayText(f, total, days), added: !!f.added, fresh: freshHint(f, cat, total / days, days) }, total), total, f.portion));
     });
     for (var c in groups) if (groups.hasOwnProperty(c)) groups[c].sort(function (a, b) { return a.name.localeCompare(b.name, "fr"); });
     return { fromJournal: plan.fromJournal, journalDays: plan.journalDays, target: plan.target,
@@ -5219,7 +5350,7 @@
     if (to && !plan.foods[to.id]) {
       plan.foods[to.id] = { name: to.name, kcal: to.kcal, protein: to.protein, fat: to.fat, carbs: to.carbs, role: foodRole(to.name, to), added: true };
       if (typeof to.fiber === "number") plan.foods[to.id].fiber = to.fiber;
-      if (to.portion) plan.foods[to.id].portion = to.portion;
+      if (portionOf(to)) plan.foods[to.id].portion = portionOf(to);
     }
     plan.list.forEach(function (day, i) {
       if (daysBetween(plan.start, todayKey()) > i) return; // jours passés : on n'y touche pas
@@ -5231,7 +5362,7 @@
           if (!to) return false;
           var t = plan.foods[to.id];
           x[0] = to.id;
-          x[1] = roundServing(t, Math.min(servingMax(t), swapGrams(from, t, x[1])));
+          x[1] = roundServing(t, Math.min(servingMax(t, plan), swapGrams(from, t, x[1])));
           return true;
         });
         // Même aliment deux fois dans un repas : on additionne.
@@ -5250,13 +5381,21 @@
 
   /* ----- Affichage des repas ----- */
 
-  function servingText(f, id, g) {
+  // [quantité, précision] : ["1 kiwi", "≈ 75 g"], ["150 g", "≈ 390 g cuit"]
+  function servingParts(f, id, g) {
+    var y = cookYield({ id: id, name: f.name }), sub = y ? "≈ " + Math.round(g * y / 10) * 10 + " g cuit" : "";
     if (f.portion && f.portion.grams >= 5) {
-      var n = g / f.portion.grams;
-      if (Math.abs(n - Math.round(n)) < 0.02 && n >= 1) return fmtNum(Math.round(n)) + " × " + f.portion.label;
+      var n = g / f.portion.grams, r = pieceRule(f.name), half = (r && r.half) || /^c\. /.test(f.portion.label);
+      if (n >= 0.5 && Math.abs(n * (half ? 2 : 1) - Math.round(n * (half ? 2 : 1))) < 0.04) return [pieceText(n, f.portion.label), /^c\. /.test(f.portion.label) ? "" : "≈ " + fmtNum(round(g)) + " g"];
     }
-    var y = cookYield({ id: id, name: f.name });
-    return g + " g" + (y ? " (≈ " + Math.round(g * y / 10) * 10 + " g cuit)" : "");
+    return [fmtNum(round(g)) + " g", sub];
+  }
+
+  // Pour le partage : « 1 kiwi », « Thon au naturel : 1 boîte », « Riz : 150 g (≈ 390 g cuit) ».
+  function servingText(f, id, g) {
+    var p = servingParts(f, id, g), r = pieceRule(f.name);
+    if (r && f.portion && r.label === f.portion.label) return p[0];
+    return shortFoodName(f.name) + " " + p[0] + (p[1] ? " (" + p[1] + ")" : "");
   }
 
   function shortFoodName(name) { return name.replace(/\s*\([^)]*\)/g, "").split(",")[0].trim(); }
@@ -5278,8 +5417,8 @@
           return '<div class="plan-meal"><div class="plan-meal-head"><span class="meal-name">' + m.label + '<span class="meal-sub">' + round(mt.kcal) + ' kcal · ' + round(mt.protein) + ' g prot.</span></span>' +
             (i === age ? '<button type="button" class="chip-btn" data-eat="' + m.id + '"' + (plan.done && plan.done[doneKey] ? ' disabled>Ajouté ✓' : '>Je l\'ai mangé') + '</button>' : '') + '</div>' +
             '<ul>' + items.map(function (x) {
-              var f = plan.foods[x[0]];
-              return '<li><button type="button" class="plan-food" data-food="' + escapeHtml(x[0]) + '" aria-label="Changer ' + escapeHtml(f.name) + '"><span>' + escapeHtml(f.name) + '</span><b>' + escapeHtml(servingText(f, x[0], x[1])) + '</b></button></li>';
+              var f = plan.foods[x[0]], q = servingParts(f, x[0], x[1]);
+              return '<li><button type="button" class="plan-food" data-food="' + escapeHtml(x[0]) + '" aria-label="Changer ' + escapeHtml(f.name) + '">' + foodIconHtml(f.name) + '<span>' + escapeHtml(f.name) + '</span><b>' + escapeHtml(q[0]) + (q[1] ? '<small>' + escapeHtml(q[1]) + '</small>' : '') + '</b></button></li>';
             }).join("") + '</ul></div>';
         }).join("") + '</details>';
     }).join("");
@@ -5299,7 +5438,7 @@
         if (own) e.foodId = own.id;
         if (m.fiber !== undefined) e.fiber = m.fiber;
         var n = f.portion ? x[1] / f.portion.grams : 0;
-        if (n >= 1 && Math.abs(n - Math.round(n)) < 0.02) { e.portionLabel = f.portion.label; e.portionQty = Math.round(n); e.portionGrams = f.portion.grams; }
+        if (n >= 0.5 && Math.abs(n * 2 - Math.round(n * 2)) < 0.04) { e.portionLabel = f.portion.label; e.portionQty = Math.round(n * 2) / 2; e.portionGrams = f.portion.grams; }
         addFoodToDay(key, e);
       });
       plan.done = plan.done || {};
@@ -5313,7 +5452,7 @@
     return ["Repas NaturaLift — " + SHOP_PERIODS[plan.days]].concat(plan.list.map(function (day, i) {
       return "\n" + addDays(parseDateKey(plan.start), i).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }).toUpperCase() + "\n" +
         MEALS.filter(function (m) { return day[m.id].length; }).map(function (m) {
-          return m.label + " : " + day[m.id].map(function (x) { return shortFoodName(plan.foods[x[0]].name) + " " + servingText(plan.foods[x[0]], x[0], x[1]); }).join(", ");
+          return m.label + " : " + day[m.id].map(function (x) { return servingText(plan.foods[x[0]], x[0], x[1]); }).join(", ");
         }).join("\n");
     })).join("\n");
   }
@@ -5422,11 +5561,11 @@
           '<li class="shop-item' + (on ? ' shop-done' : '') + '">' +
             '<label class="shop-label" for="' + id + '">' +
               '<input type="checkbox" id="' + id + '" data-shop="' + escapeHtml(row.key) + '"' + (on ? ' checked' : '') + '>' +
-              '<span class="shop-name">' + escapeHtml(row.name) +
+              '<span class="shop-name"><span><span aria-hidden="true">' + foodIcon(row.name) + ' </span>' + escapeHtml(row.name) + '</span>' +
                 (row.added ? ' <span class="shop-badge">pour tes cibles</span>' : '') +
                 (row.code ? '<button type="button" class="shop-prod" data-photo="' + escapeHtml(row.key) + '">' + thumbHtml(row.photo) + '<span>' + (row.prod ? escapeHtml(row.prod) : "Voir la photo") + '</span></button>' :
                   row.prod ? '<span class="shop-prod">' + escapeHtml(row.prod) + '</span>' : '') +
-                '<span class="shop-perday">' + (row.need ? 'Il te faut ' + escapeHtml(row.need) + ' · ' : '') + '≈ ' + row.perDay + ' g par jour</span>' +
+                '<span class="shop-perday">' + (row.need ? 'Il te faut ' + escapeHtml(row.need) + ' · ' : '') + escapeHtml(row.perDay) + '</span>' +
                 (row.fresh ? '<span class="shop-perday">' + escapeHtml(row.fresh) + '</span>' : '') +
               '</span>' +
               '<span class="shop-qty">' + escapeHtml(row.qty) + priceHtml(row.key, row.price, row.priceKind) + '</span>' +
@@ -5826,14 +5965,18 @@
   }
 
   function renderShopTotal() {
-    var sum = 0, cart = 0, n = { mine: 0, seen: 0, est: 0 }, none = 0, checked = loadShopChecked();
+    var sum = 0, cart = 0, n = { mine: 0, seen: 0, est: 0 }, none = 0, checked = loadShopChecked(), all = 0, got = 0;
     pricedRows().forEach(function (r) {
+      all++;
+      if (checked[r.key]) got++;
       if (!r.price) { none++; return; }
       sum += r.price;
       n[r.priceKind]++;
       if (checked[r.key]) cart += r.price;
     });
     $("shopTotalValue").textContent = (n.seen || n.est ? "≈ " : "") + euro(sum);
+    $("shopProgress").style.width = (all ? got / all * 100 : 0) + "%";
+    $("shopCount").textContent = got === 0 ? all + " articles à prendre" : got >= all ? "Tout est pris ✓" : got + " sur " + all + " dans le panier";
     $("shopTotalCart").hidden = !(cart > 0);
     $("shopTotalCart").textContent = "Déjà coché : " + euro(cart) + " · reste " + euro(Math.max(0, sum - cart));
     var parts = [];
@@ -6272,7 +6415,7 @@
     var id = escapeHtml(e.id);
     return '<li class="food-item">' +
         '<button type="button" class="food-open" data-id="' + id + '" aria-label="Modifier ' + escapeHtml(e.name) + '">' +
-          (photo ? '<img class="food-thumb" src="' + photo + '" alt="">' : '') +
+          (photo ? '<img class="food-thumb" src="' + photo + '" alt="">' : foodIconHtml(e.name)) +
           '<span class="food-name">' + escapeHtml(e.name) +
             '<span class="food-macros">' + (qty ? escapeHtml(qty) + ' · ' : '') + 'P ' + fmtNum(round1(e.protein)) + ' · L ' + fmtNum(round1(e.fat)) + ' · G ' + fmtNum(round1(e.carbs)) + '</span>' +
           '</span>' +
